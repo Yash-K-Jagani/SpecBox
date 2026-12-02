@@ -9,11 +9,11 @@ use std::path::PathBuf;
 
 use specbox_core::{
     backup_init, backup_pull, backup_push, build_full_context, detect_environments,
-    detect_workspace_sdks, doctor, import_from_targets, install_skill_from_git, list_secret_keys,
-    list_snapshots, load_environments, load_sdks, probe_all_mcps, remove_sandbox, remove_sdk,
-    remove_secret, rollback_snapshot, security_audit, serve_mcp_stdio, set_secret, sync_all,
-    upsert_sandbox, upsert_sdk, EnvKind, McpServer, MemoryScope, Profile, SandboxEnv, SdkEntry,
-    SdkLanguage, Store, TargetId,
+    detect_workspace_sdks, doctor, export_bundle, import_bundle, import_from_targets,
+    install_skill_from_git, list_secret_keys, list_snapshots, load_environments, load_sdks,
+    probe_all_mcps, remove_sandbox, remove_sdk, remove_secret, rollback_snapshot, security_audit,
+    serve_mcp_stdio, set_secret, sync_all, upsert_sandbox, upsert_sdk, EnvKind, McpServer,
+    MemoryScope, PortableBundle, Profile, SandboxEnv, SdkEntry, SdkLanguage, Store, TargetId,
 };
 
 #[derive(Parser)]
@@ -130,6 +130,10 @@ enum Commands {
     Context,
     /// Run security audit for plaintext secrets and unsafe configurations
     Audit,
+    /// Export entire SpecBox setup to a portable JSON bundle (secrets masked)
+    Export { file: PathBuf },
+    /// Import a portable JSON bundle into ~/.specbox
+    ImportBundle { file: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -1090,6 +1094,19 @@ fn main() -> Result<()> {
                     );
                 }
             }
+        }
+        Commands::Export { file } => {
+            let store = resolve_store(cli.root, false)?;
+            let bundle = export_bundle(&store)?;
+            fs::write(&file, serde_json::to_string_pretty(&bundle)?)?;
+            println!("{} Exported SpecBox bundle to {}", "✓".green(), file.display());
+        }
+        Commands::ImportBundle { file } => {
+            let store = resolve_store(cli.root, false)?;
+            let raw = fs::read_to_string(&file)?;
+            let bundle: PortableBundle = serde_json::from_str(&raw)?;
+            let count = import_bundle(&store, bundle)?;
+            println!("{} Imported {} item(s) from {}", "✓".green(), count, file.display());
         }
     }
 

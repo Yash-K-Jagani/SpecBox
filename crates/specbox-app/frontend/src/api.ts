@@ -45,7 +45,11 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
           ? "backup_push"
           : cmd === "api_backup_pull"
             ? "backup_pull"
-            : cmd;
+            : cmd === "api_export_bundle"
+              ? "export_bundle"
+              : cmd === "api_import_bundle"
+                ? "import_bundle"
+                : cmd;
   const res = await fetch(`/api/${route}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -235,4 +239,8 @@ export const api = {
     invoke<string[]>("get_disabled_tools"),
   setToolEnabled: (mcp: string, tool: string, enabled: boolean) =>
     invoke<void>("set_tool_enabled", { mcp, tool, enabled }),
+  exportBundle: () =>
+    invoke<string>("api_export_bundle"),
+  importBundle: (jsonStr: string) =>
+    invoke<number>("api_import_bundle", { jsonStr }),
 };

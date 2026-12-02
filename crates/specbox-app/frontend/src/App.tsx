@@ -642,7 +642,7 @@ export default function App() {
             </button>
           </div>
             <span className="text-[11px] font-mono text-zinc-500">
-            v0.3.0 · {pendingChanges === 0 ? "Synced" : `${pendingChanges} pending`}
+            v0.4.0 · {pendingChanges === 0 ? "Synced" : `${pendingChanges} pending`}
           </span>
         </div>
       </aside>
@@ -2365,6 +2365,49 @@ export default function App() {
 
               {tab === "snapshots" && (
                 <div className="max-w-4xl mx-auto space-y-4">
+                  <div className="p-4 rounded-xl t3-card flex items-center justify-between">
+                    <div>
+                      <div className="text-sm font-semibold text-zinc-100">Portable Bundle Export / Import</div>
+                      <div className="text-xs text-zinc-400">
+                        Export MCPs (secrets redacted), skills, rules, memory, profiles, sandboxes & SDKs
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={async () => {
+                          const json = await api.exportBundle();
+                          const blob = new Blob([json], { type: "application/json" });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement("a");
+                          a.href = url;
+                          a.download = "specbox-bundle.json";
+                          a.click();
+                          URL.revokeObjectURL(url);
+                          notify("Exported specbox-bundle.json", "bundle", "ok");
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#1c1c21] border border-[#2a2a32] text-xs cursor-pointer"
+                      >
+                        Export JSON
+                      </button>
+                      <label className="px-3 py-1.5 rounded-lg bg-zinc-100 text-zinc-950 text-xs font-semibold cursor-pointer">
+                        Import JSON
+                        <input
+                          type="file"
+                          accept=".json"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const file = e.target.files?.[0];
+                            if (!file) return;
+                            const text = await file.text();
+                            const count = await api.importBundle(text);
+                            notify(`Imported ${count} item(s) from ${file.name}`, "bundle", "ok");
+                            refresh();
+                          }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+
                   <div className="p-4 rounded-xl t3-card space-y-3">
                     <div className="flex items-center justify-between">
                       <div>

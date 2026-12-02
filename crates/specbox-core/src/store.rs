@@ -8,6 +8,7 @@ use crate::models::{
     CustomTarget, GlobalConfig, McpRegistry, McpServer, MemoryEntry, MemoryScope, MemoryStore,
     Profile, ProjectConfig, ResolvedBundle, RuleEntry, SkillEntry, SyncState,
 };
+use crate::security::validate_safe_name;
 
 /// Manages the canonical `~/.specbox/` directory and its configuration files.
 #[derive(Debug, Clone)]
@@ -323,6 +324,7 @@ impl Store {
     }
 
     pub fn add_skill_from_dir(&self, name: &str, source_dir: &Path) -> Result<PathBuf> {
+        validate_safe_name(name)?;
         if !source_dir.is_dir() {
             return Err(SpecBoxError::InvalidConfig(format!(
                 "skill source '{}' is not a directory",
@@ -338,6 +340,7 @@ impl Store {
     }
 
     pub fn create_skill_template(&self, name: &str, description: Option<&str>) -> Result<PathBuf> {
+        validate_safe_name(name)?;
         let dest = self.skills_dir().join(name);
         if dest.exists() {
             return Err(SpecBoxError::AlreadyExists(format!("skill '{name}'")));
@@ -425,6 +428,7 @@ impl Store {
     }
 
     pub fn upsert_rule(&self, name: &str, content: &str) -> Result<PathBuf> {
+        validate_safe_name(name)?;
         let disabled_path = self.rules_dir().join(format!("{name}.disabled.md"));
         if disabled_path.exists() {
             fs::remove_file(disabled_path)?;

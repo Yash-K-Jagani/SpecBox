@@ -1,9 +1,27 @@
 use serde::Serialize;
 
-use crate::error::Result;
+use crate::error::{Result, SpecBoxError};
 use crate::models::McpServer;
 use crate::secrets::{get_secret, list_secret_keys};
 use crate::store::Store;
+
+/// Rejects path-traversal or separator characters in skill/rule/profile/MCP names.
+pub fn validate_safe_name(name: &str) -> Result<()> {
+    let trimmed = name.trim();
+    if trimmed.is_empty()
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains("..")
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains('\0')
+    {
+        return Err(SpecBoxError::InvalidConfig(format!(
+            "unsafe name '{name}': must not be empty or contain path separators or '..'"
+        )));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SecurityFinding {
@@ -66,6 +84,22 @@ pub fn security_audit(store: &Store) -> Result<Vec<SecurityFinding>> {
                     remediation: format!(
                         "Run `specbox secret set {k} <value>` and replace value with `${{secret:{k}}}`"
                     ),
+                });
+            }
+        }
+        if let Some(cmd) = &srv.command {
+            let joined = format!("{cmd} {}", srv.args.join(" ")).to_ascii_lowercase();
+            if joined.contains("curl ") && joined.contains("| sh")
+                || joined.contains("curl ") && joined.contains("| bash")
+                || joined.contains("encodedcommand")
+                || joined.contains("0.0.0.0")
+            {
+                findings.push(SecurityFinding {
+                    severity: "medium".to_string(),
+                    category: "Risky Command".to_string(),
+                    target: format!("mcp:{name}"),
+                    message: "MCP command contains shell-pipe, encoded command, or 0.0.0.0 binding".to_string(),
+                    remediation: "Review command arguments and bind to 127.0.0.1 when local".to_string(),
                 });
             }
         }

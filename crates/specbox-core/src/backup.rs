@@ -1,10 +1,95 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::environments::{load_environments, upsert_sandbox, SandboxEnv};
 use crate::error::{Result, SpecBoxError};
+use crate::models::{McpServer, MemoryEntry, Profile, RuleEntry};
+use crate::sdks::{load_sdks, upsert_sdk, SdkEntry};
+use crate::security::mask_mcp_secrets;
 use crate::store::Store;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PortableBundle {
+    pub version: String,
+    pub mcps: BTreeMap<String, McpServer>,
+    pub skills: BTreeMap<String, String>,
+    pub rules: Vec<RuleEntry>,
+    pub memories: Vec<MemoryEntry>,
+    pub profiles: Vec<Profile>,
+    pub sandboxes: Vec<SandboxEnv>,
+    pub sdks: Vec<SdkEntry>,
+}
+
+/// Exports the entire SpecBox configuration (with raw MCP secrets redacted) as a portable JSON bundle.
+pub fn export_bundle(store: &Store) -> Result<PortableBundle> {
+    let mcps = store
+        .load_mcps()?
+        .servers
+        .into_iter()
+        .map(|(k, v)| (k, mask_mcp_secrets(&v)))
+        .collect();
+    let mut skills = BTreeMap::new();
+    for s in store.list_skills()? {
+        if let Ok(content) = store.read_skill_content(&s.name) {
+            skills.insert(s.name, content);
+        }
+    }
+    Ok(PortableBundle {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        mcps,
+        skills,
+        rules: store.list_rules()?,
+        memories: store.load_memories()?.entries,
+        profiles: store.list_profiles()?,
+        sandboxes: load_environments(store)?.sandboxes,
+        sdks: load_sdks(store)?.sdks,
+    })
+}
+
+/// Imports items from a `PortableBundle` into `store` (merging non-destructively).
+pub fn import_bundle(store: &Store, bundle: PortableBundle) -> Result<usize> {
+    let mut count = 0usize;
+    for (name, srv) in bundle.mcps {
+        store.upsert_mcp(&name, srv)?;
+        count += 1;
+    }
+    for (name, content) in bundle.skills {
+        if store.skills_dir().join(&name).exists() {
+            store.write_skill_content(&name, &content)?;
+        } else {
+            store.create_skill_template(&name, None)?;
+            store.write_skill_content(&name, &content)?;
+        }
+        count += 1;
+    }
+    for r in bundle.rules {
+        store.upsert_rule(&r.name, &r.content)?;
+        count += 1;
+    }
+    let existing_mem = store.load_memories()?.entries;
+    for m in bundle.memories {
+        if !existing_mem.iter().any(|e| e.title == m.title && e.content == m.content) {
+            store.add_memory(m.title, m.content, m.scope, m.project, m.tags)?;
+            count += 1;
+        }
+    }
+    for p in bundle.profiles {
+        store.save_profile(&p)?;
+        count += 1;
+    }
+    for sb in bundle.sandboxes {
+        upsert_sandbox(store, sb)?;
+        count += 1;
+    }
+    for sdk in bundle.sdks {
+        upsert_sdk(store, sdk)?;
+        count += 1;
+    }
+    Ok(count)
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct BackupStatus {

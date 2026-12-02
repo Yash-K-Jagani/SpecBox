@@ -6,13 +6,14 @@ use std::path::PathBuf;
 
 use specbox_core::{
     backup_init, backup_pull, backup_push, backup_status, detect_environments,
-    detect_workspace_sdks, doctor, import_from_targets, inspect_agents, install_skill_from_git,
-    list_secret_keys, list_snapshots, load_environments, load_sdks, load_tools_cache,
-    preview_sync_diffs, probe_mcp, remove_sandbox, remove_sdk, remove_secret, rollback_snapshot,
-    save_tools_cache_entry, security_audit, set_secret, sync_all, upsert_sandbox, upsert_sdk,
-    AgentStatus, BackupStatus, CustomTarget, EnvDiscoveryReport, EnvKind, FileDiff, McpConfigFormat,
-    McpServer, MemoryEntry, MemoryScope, ProbeResult, Profile, RuleEntry, SandboxEnv, SdkEntry,
-    SdkLanguage, SecurityFinding, SkillEntry, SnapshotInfo, Store, TargetId,
+    detect_workspace_sdks, doctor, export_bundle, import_bundle, import_from_targets,
+    inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, load_environments,
+    load_sdks, load_tools_cache, preview_sync_diffs, probe_mcp, remove_sandbox, remove_sdk,
+    remove_secret, rollback_snapshot, save_tools_cache_entry, security_audit, set_secret,
+    sync_all, upsert_sandbox, upsert_sdk, AgentStatus, BackupStatus, CustomTarget,
+    EnvDiscoveryReport, EnvKind, FileDiff, McpConfigFormat, McpServer, MemoryEntry, MemoryScope,
+    PortableBundle, ProbeResult, Profile, RuleEntry, SandboxEnv, SdkEntry, SdkLanguage,
+    SecurityFinding, SkillEntry, SnapshotInfo, Store, TargetId,
 };
 
 #[derive(Serialize)]
@@ -730,6 +731,18 @@ fn set_tool_enabled(mcp: String, tool: String, enabled: bool) -> Result<(), Stri
 }
 
 #[tauri::command]
+fn api_export_bundle() -> Result<String, String> {
+    let b = export_bundle(&open_store()?).map_err(|e| e.to_string())?;
+    serde_json::to_string_pretty(&b).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn api_import_bundle(json_str: String) -> Result<usize, String> {
+    let b: PortableBundle = serde_json::from_str(&json_str).map_err(|e| e.to_string())?;
+    import_bundle(&open_store()?, b).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn list_secrets() -> Result<Vec<String>, String> {
     list_secret_keys(&open_store()?).map_err(|e| e.to_string())
 }
@@ -848,6 +861,8 @@ fn main() {
             run_security_audit,
             get_disabled_tools,
             set_tool_enabled,
+            api_export_bundle,
+            api_import_bundle,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpecBox desktop app");

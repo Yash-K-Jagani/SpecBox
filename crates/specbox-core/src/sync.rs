@@ -5,8 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::adapters::{
-    preview_managed_markdown_block, preview_target_mcps, read_target_mcps,
-    write_managed_markdown_block, write_target_mcps, TargetSpec,
+    preview_managed_markdown_block, preview_target_mcps, read_target_mcps, write_if_changed,
+    TargetSpec,
 };
 use crate::error::Result;
 use crate::models::{
@@ -125,17 +125,20 @@ pub fn sync_all(
         }
     }
 
-    // Pre-compute whether any target file will change; only snapshot when needed.
+    // Pre-compute diffs once so we avoid double reads/parses and only snapshot if needed.
     let mut any_file_change = false;
-    let mut prepared: Vec<(
-        Option<TargetId>,
-        TargetSpec,
-        BTreeMap<String, McpServer>,
-        Vec<String>,
-        Vec<crate::models::SkillEntry>,
-        Vec<String>,
-        String,
-    )> = Vec::with_capacity(specs.len());
+    struct PreparedTarget {
+        maybe_builtin: Option<TargetId>,
+        spec: TargetSpec,
+        mcp_keys: Vec<String>,
+        mcp_after: String,
+        mcp_changed: bool,
+        skills: Vec<crate::models::SkillEntry>,
+        prev_skills: Vec<String>,
+        instr_after: String,
+        instr_changed: bool,
+    }
+    let mut prepared: Vec<PreparedTarget> = Vec::with_capacity(specs.len());
 
     for (maybe_builtin, spec) in specs {
         let desired_mcps: BTreeMap<String, McpServer> = bundle
@@ -152,6 +155,11 @@ pub fn sync_all(
         let prev_mcps = maybe_builtin
             .and_then(|tid| state.managed_mcps.get(&tid).cloned())
             .unwrap_or_default();
+
+        let (_, mcp_after, mcp_changed) = preview_target_mcps(&spec, &desired_mcps, &prev_mcps)?;
+        if mcp_changed {
+            any_file_change = true;
+        }
 
         let target_skills: Vec<_> = bundle
             .skills
@@ -180,38 +188,33 @@ pub fn sync_all(
             .collect();
         let target_block = render_instructions_block_parts(&target_rules, &bundle.memories);
 
-        if !dry_run && !any_file_change {
-            if let Ok((_, _, mc)) = preview_target_mcps(&spec, &desired_mcps, &prev_mcps) {
-                if mc {
-                    any_file_change = true;
-                }
+        let (instr_after, instr_changed) = if let Some(ip) = &spec.instructions_file {
+            let (_, after, changed) = preview_managed_markdown_block(ip, &target_block)?;
+            if changed {
+                any_file_change = true;
             }
-            if !any_file_change {
-                if let Some(ip) = &spec.instructions_file {
-                    if let Ok((_, _, ic)) = preview_managed_markdown_block(ip, &target_block) {
-                        if ic {
-                            any_file_change = true;
-                        }
-                    }
-                }
-            }
-        }
+            (after, changed)
+        } else {
+            (String::new(), false)
+        };
 
-        prepared.push((
+        prepared.push(PreparedTarget {
             maybe_builtin,
             spec,
-            desired_mcps,
-            prev_mcps,
-            target_skills,
+            mcp_keys: desired_mcps.keys().cloned().collect(),
+            mcp_after,
+            mcp_changed,
+            skills: target_skills,
             prev_skills,
-            target_block,
-        ));
+            instr_after,
+            instr_changed,
+        });
     }
 
     let snapshot_id = if !dry_run && any_file_change {
         let snap_specs: Vec<_> = prepared
             .iter()
-            .map(|(tid, sp, ..)| (*tid, sp.clone()))
+            .map(|p| (p.maybe_builtin, p.spec.clone()))
             .collect();
         Some(create_snapshot(store, &bundle.profile_name, &snap_specs)?)
     } else {
@@ -223,57 +226,46 @@ pub fn sync_all(
         std::thread::scope(|scope| {
             let handles: Vec<_> = prepared
                 .into_iter()
-                .map(
-                    |(
-                        maybe_builtin,
-                        spec,
-                        desired_mcps,
-                        prev_mcps,
-                        target_skills,
-                        prev_skills,
-                        target_block,
-                    )| {
-                        scope.spawn(move || {
-                            let mcp_changed =
-                                write_target_mcps(&spec, &desired_mcps, &prev_mcps, dry_run)?;
-                            let (skills_synced, skills_removed) =
-                                if let Some(skills_dir) = &spec.skills_dir {
-                                    sync_skills_dir(
-                                        skills_dir,
-                                        &target_skills,
-                                        &prev_skills,
-                                        skill_sync_mode,
-                                        dry_run,
-                                    )?
-                                } else {
-                                    (0, 0)
-                                };
-                            let instructions_changed =
-                                if let Some(instr_path) = &spec.instructions_file {
-                                    write_managed_markdown_block(
-                                        instr_path,
-                                        &target_block,
-                                        dry_run,
-                                    )?
-                                } else {
-                                    false
-                                };
-
-                            let mcp_keys: Vec<String> = desired_mcps.keys().cloned().collect();
-                            let skill_names: Vec<String> =
-                                target_skills.iter().map(|s| s.name.clone()).collect();
-                            let summary = TargetSyncSummary {
-                                target: spec.display_name,
-                                mcp_changed,
-                                mcp_count: mcp_keys.len(),
-                                skills_synced,
-                                skills_removed,
-                                instructions_changed,
+                .map(|p| {
+                    scope.spawn(move || {
+                        let mcp_changed = write_if_changed(
+                            &p.spec.mcp_config_path,
+                            &p.mcp_after,
+                            p.mcp_changed,
+                            dry_run,
+                        )?;
+                        let (skills_synced, skills_removed) =
+                            if let Some(skills_dir) = &p.spec.skills_dir {
+                                sync_skills_dir(
+                                    skills_dir,
+                                    &p.skills,
+                                    &p.prev_skills,
+                                    skill_sync_mode,
+                                    dry_run,
+                                )?
+                            } else {
+                                (0, 0)
                             };
-                            Ok((maybe_builtin, mcp_keys, skill_names, summary))
-                        })
-                    },
-                )
+                        let instructions_changed = if let Some(instr_path) = &p.spec.instructions_file
+                        {
+                            write_if_changed(instr_path, &p.instr_after, p.instr_changed, dry_run)?
+                        } else {
+                            false
+                        };
+
+                        let skill_names: Vec<String> =
+                            p.skills.iter().map(|s| s.name.clone()).collect();
+                        let summary = TargetSyncSummary {
+                            target: p.spec.display_name,
+                            mcp_changed,
+                            mcp_count: p.mcp_keys.len(),
+                            skills_synced,
+                            skills_removed,
+                            instructions_changed,
+                        };
+                        Ok((p.maybe_builtin, p.mcp_keys, skill_names, summary))
+                    })
+                })
                 .collect();
             handles.into_iter().map(|h| h.join().unwrap()).collect()
         });

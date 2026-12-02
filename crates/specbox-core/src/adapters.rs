@@ -308,6 +308,20 @@ pub fn preview_target_mcps(
     Ok((existing_raw, updated_raw, changed))
 }
 
+/// Writes precomputed `after` content to `path` if `changed` is true and `!dry_run`.
+pub fn write_if_changed(path: &Path, after: &str, changed: bool, dry_run: bool) -> Result<bool> {
+    if !changed {
+        return Ok(false);
+    }
+    if !dry_run {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, after)?;
+    }
+    Ok(true)
+}
+
 /// Merges `desired` MCPs into `spec.mcp_config_path`, removing any `previously_managed` keys
 /// that are no longer in `desired`, while preserving all unmanaged user entries.
 pub fn write_target_mcps(
