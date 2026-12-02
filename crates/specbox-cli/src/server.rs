@@ -95,6 +95,9 @@ pub async fn run_server(root: Option<PathBuf>, port: u16) -> anyhow::Result<()> 
         .route("/api/rollback_snapshot", post(api_rollback_snapshot))
         .route("/api/import_targets", post(import_targets))
         .route("/api/run_doctor", post(run_doctor))
+        .route("/api/read_file_preview", post(api_read_file_preview))
+        .route("/api/open_path_in_os", post(api_open_path_in_os))
+        .route("/api/launch_agent", post(api_launch_agent))
         .route("/", get(serve_index))
         .route("/{*path}", get(serve_static))
         .with_state(state);
@@ -278,11 +281,20 @@ struct UpsertMcpReq {
     name: String,
     command: Option<String>,
     args: Vec<String>,
+    #[serde(default)]
+    env: BTreeMap<String, String>,
     url: Option<String>,
+    #[serde(default)]
+    headers: BTreeMap<String, String>,
     description: Option<String>,
 }
 async fn upsert_mcp(State(s): State<Arc<AppState>>, Json(r): Json<UpsertMcpReq>) -> Result<Json<()>, (StatusCode, String)> {
-    s.open_store()?
+    let store = s.open_store()?;
+    let existing_targets = store
+        .load_mcps()
+        .ok()
+        .and_then(|reg| reg.servers.get(&r.name).and_then(|srv| srv.targets.clone()));
+    store
         .upsert_mcp(
             &r.name,
             McpServer {
@@ -290,10 +302,10 @@ async fn upsert_mcp(State(s): State<Arc<AppState>>, Json(r): Json<UpsertMcpReq>)
                 description: r.description,
                 command: r.command.filter(|x| !x.trim().is_empty()),
                 args: r.args,
-                env: BTreeMap::new(),
+                env: r.env,
                 url: r.url.filter(|x| !x.trim().is_empty()),
-                headers: BTreeMap::new(),
-                targets: None,
+                headers: r.headers,
+                targets: existing_targets,
             },
         )
         .map_err(err500)?;
@@ -470,4 +482,48 @@ struct DoctorDto { category: String, name: String, ok: bool, detail: String }
 async fn run_doctor(State(s): State<Arc<AppState>>) -> Result<Json<Vec<DoctorDto>>, (StatusCode, String)> {
     let checks = doctor(&s.open_store()?, &s.home_dir()?).map_err(err500)?;
     Ok(Json(checks.into_iter().map(|c| DoctorDto { category: c.category, name: c.name, ok: c.ok, detail: c.detail }).collect()))
+}
+
+async fn api_read_file_preview(Json(r): Json<PathReq>) -> Result<Json<String>, (StatusCode, String)> {
+    Ok(Json(std::fs::read_to_string(&r.path).map_err(err500)?))
+}
+
+async fn api_open_path_in_os(Json(r): Json<PathReq>) -> Result<Json<()>, (StatusCode, String)> {
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", "", &r.path]);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(&r.path);
+        c
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(&r.path);
+        c
+    };
+    cmd.spawn().map_err(err500)?;
+    Ok(Json(()))
+}
+
+#[derive(Deserialize)]
+struct SlugReq { slug: String }
+async fn api_launch_agent(Json(r): Json<SlugReq>) -> Result<Json<()>, (StatusCode, String)> {
+    let bin = match r.slug.as_str() {
+        "claude-code" => "claude",
+        "opencode" => "opencode",
+        "codex" => "codex",
+        "gemini-cli" => "gemini",
+        "cursor" => "cursor",
+        "windsurf" => "windsurf",
+        "antigravity" => "antigravity",
+        other => other,
+    };
+    std::process::Command::new(bin).spawn().map_err(err500)?;
+    Ok(Json(()))
 }

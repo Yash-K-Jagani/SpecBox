@@ -86,7 +86,9 @@ export const api = {
     name: string;
     command: string | null;
     args: string[];
+    env?: Record<string, string>;
     url: string | null;
+    headers?: Record<string, string>;
     description: string | null;
   }) => invoke<void>("upsert_mcp", payload),
   setMcpEnabled: (name: string, enabled: boolean) =>
@@ -151,4 +153,10 @@ export const api = {
       "import_targets"
     ),
   runDoctor: () => invoke<DoctorDto[]>("run_doctor"),
+  readFilePreview: (path: string) =>
+    invoke<string>("read_file_preview", { path }),
+  openPathInOs: (path: string) =>
+    invoke<void>("open_path_in_os", { path }),
+  launchAgent: (slug: string) =>
+    invoke<void>("launch_agent", { slug }),
 };

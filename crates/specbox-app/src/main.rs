@@ -133,19 +133,25 @@ fn upsert_mcp(
     name: String,
     command: Option<String>,
     args: Vec<String>,
+    env: Option<BTreeMap<String, String>>,
     url: Option<String>,
+    headers: Option<BTreeMap<String, String>>,
     description: Option<String>,
 ) -> Result<(), String> {
     let store = open_store()?;
+    let existing_targets = store
+        .load_mcps()
+        .ok()
+        .and_then(|r| r.servers.get(&name).and_then(|s| s.targets.clone()));
     let srv = McpServer {
         enabled: true,
         description,
         command: command.filter(|s| !s.trim().is_empty()),
         args,
-        env: BTreeMap::new(),
+        env: env.unwrap_or_default(),
         url: url.filter(|s| !s.trim().is_empty()),
-        headers: BTreeMap::new(),
-        targets: None,
+        headers: headers.unwrap_or_default(),
+        targets: existing_targets,
     };
     store.upsert_mcp(&name, srv).map_err(|e| e.to_string())
 }
@@ -486,6 +492,52 @@ fn api_rollback_snapshot(id: String) -> Result<usize, String> {
 }
 
 #[tauri::command]
+fn read_file_preview(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_path_in_os(path: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", "", &path]);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(&path);
+        c
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(&path);
+        c
+    };
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn launch_agent(slug: String) -> Result<(), String> {
+    let bin = match slug.as_str() {
+        "claude-code" => "claude",
+        "opencode" => "opencode",
+        "codex" => "codex",
+        "gemini-cli" => "gemini",
+        "cursor" => "cursor",
+        "windsurf" => "windsurf",
+        "antigravity" => "antigravity",
+        other => other,
+    };
+    std::process::Command::new(bin)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("failed to launch '{bin}': {e}"))
+}
+
+#[tauri::command]
 fn list_secrets() -> Result<Vec<String>, String> {
     list_secret_keys(&open_store()?).map_err(|e| e.to_string())
 }
@@ -501,7 +553,41 @@ fn delete_secret(key: String) -> Result<(), String> {
 }
 
 fn main() {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::TrayIconBuilder;
+    use tauri::Manager;
+
     tauri::Builder::default()
+        .setup(|app| {
+            let show = MenuItem::with_id(app, "show", "Show SpecBox", true, None::<&str>)?;
+            let sync_item = MenuItem::with_id(app, "sync", "Sync All Agents", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &sync_item, &quit])?;
+
+            let mut builder = TrayIconBuilder::new()
+                .menu(&menu)
+                .tooltip("SpecBox — AI Control Plane")
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.show();
+                            let _ = win.set_focus();
+                        }
+                    }
+                    "sync" => {
+                        let _ = sync_now(false, None);
+                    }
+                    "quit" => {
+                        app.exit(0);
+                    }
+                    _ => {}
+                });
+            if let Some(icon) = app.default_window_icon() {
+                builder = builder.icon(icon.clone());
+            }
+            let _ = builder.build(app);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             init_store,
             get_status,
@@ -547,6 +633,9 @@ fn main() {
             remove_workspace,
             api_list_snapshots,
             api_rollback_snapshot,
+            read_file_preview,
+            open_path_in_os,
+            launch_agent,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpecBox desktop app");

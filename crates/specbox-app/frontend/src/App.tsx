@@ -7,15 +7,19 @@ import {
   Copy,
   Cpu,
   Download,
+  ExternalLink,
   Eye,
+  FileCode2,
   FileText,
   FolderGit2,
   History,
   KeyRound,
   Layers,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
+  Rocket,
   RotateCcw,
   Search,
   Sliders,
@@ -25,9 +29,12 @@ import {
   Wrench,
 } from "lucide-react";
 import { api } from "./api";
+import { MCP_CATALOG, SKILL_CATALOG } from "./catalog";
+import { ActivityConsole, type ActivityLog } from "./components/ActivityConsole";
 import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
 import { DiffDrawer } from "./components/DiffDrawer";
 import { MarkdownPreview } from "./components/MarkdownPreview";
+import { McpEditorDrawer } from "./components/McpEditorDrawer";
 import type {
   AgentStatus,
   DoctorDto,
@@ -114,6 +121,14 @@ export default function App() {
   const [diffs, setDiffs] = useState<FileDiff[]>([]);
   const [syncing, setSyncing] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [consoleOpen, setConsoleOpen] = useState(false);
+  const [logs, setLogs] = useState<ActivityLog[]>([]);
+  const [editingMcp, setEditingMcp] = useState<string | null>(null);
+  const [inspectedAgent, setInspectedAgent] = useState<{
+    name: string;
+    path: string;
+    content: string;
+  } | null>(null);
 
   // Sub-states
   const [mcpView, setMcpView] = useState<"list" | "matrix">("list");
@@ -156,10 +171,25 @@ export default function App() {
   const [ctSkills, setCtSkills] = useState("");
   const [ctInstr, setCtInstr] = useState("");
 
-  const notify = useCallback((msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 4200);
-  }, []);
+  const logEvent = useCallback(
+    (source: string, message: string, level: ActivityLog["level"] = "info") => {
+      const time = new Date().toLocaleTimeString([], { hour12: false });
+      setLogs((prev) => [
+        { id: Date.now() + Math.random(), time, level, source, message },
+        ...prev.slice(0, 199),
+      ]);
+    },
+    []
+  );
+
+  const notify = useCallback(
+    (msg: string, source = "app", level: ActivityLog["level"] = "info") => {
+      setToast(msg);
+      logEvent(source, msg, level);
+      setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 4200);
+    },
+    [logEvent]
+  );
 
   const refresh = useCallback(async () => {
     try {
@@ -696,6 +726,53 @@ export default function App() {
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           onClick={async () => {
+                            try {
+                              const content = await api.readFilePreview(a.mcp_config_path);
+                              setInspectedAgent({
+                                name: a.display_name,
+                                path: a.mcp_config_path,
+                                content,
+                              });
+                            } catch (e) {
+                              notify(`Could not read config: ${e}`, "agent", "warn");
+                            }
+                          }}
+                          className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-300 cursor-pointer"
+                          title="Inspect live config"
+                        >
+                          <FileCode2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={async () => {
+                            try {
+                              await api.openPathInOs(a.mcp_config_path);
+                            } catch (e) {
+                              notify(String(e), "agent", "error");
+                            }
+                          }}
+                          className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-zinc-300 cursor-pointer"
+                          title="Open config in default editor"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </button>
+                        {a.cli_installed && (
+                          <button
+                            onClick={async () => {
+                              try {
+                                await api.launchAgent(a.slug);
+                                notify(`Launched ${a.display_name}`, "agent", "ok");
+                              } catch (e) {
+                                notify(String(e), "agent", "error");
+                              }
+                            }}
+                            className="p-1.5 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 text-violet-300 cursor-pointer"
+                            title="Launch agent"
+                          >
+                            <Rocket className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          onClick={async () => {
                             if (a.is_custom) {
                               await api.setCustomTargetEnabled(a.id, !a.enabled);
                             } else {
@@ -727,6 +804,25 @@ export default function App() {
                   </div>
                 ))}
               </div>
+
+              {inspectedAgent && (
+                <div className="p-4 rounded-2xl t3-panel space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs font-semibold text-violet-300 font-mono">
+                      {inspectedAgent.name}: {inspectedAgent.path}
+                    </div>
+                    <button
+                      onClick={() => setInspectedAgent(null)}
+                      className="text-xs text-zinc-400 hover:text-white cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <pre className="p-3 rounded-xl bg-[#09080d] border border-white/10 text-xs font-mono text-zinc-300 overflow-x-auto max-h-64">
+                    {inspectedAgent.content}
+                  </pre>
+                </div>
+              )}
             </div>
           )}
 
@@ -802,7 +898,46 @@ export default function App() {
               </div>
 
               {mcpView === "list" ? (
-                <div className="space-y-2.5">
+                <div className="space-y-4">
+                  <div className="p-3.5 rounded-2xl t3-panel space-y-2">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                      Quick-Add MCP Catalog
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {MCP_CATALOG.map((preset) => {
+                        const installed = Boolean(mcps[preset.name]);
+                        return (
+                          <button
+                            key={preset.name}
+                            disabled={installed}
+                            onClick={async () => {
+                              await api.upsertMcp({
+                                name: preset.name,
+                                command: preset.command,
+                                args: preset.args,
+                                env: preset.env ?? {},
+                                url: null,
+                                headers: {},
+                                description: preset.description,
+                              });
+                              notify(`Installed MCP preset '${preset.name}'`, "catalog", "ok");
+                              refresh();
+                            }}
+                            title={preset.description}
+                            className={`px-2.5 py-1 rounded-lg text-xs border transition-colors ${
+                              installed
+                                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300 cursor-default"
+                                : "bg-[#09080d] border-white/10 hover:border-violet-500/40 text-zinc-200 cursor-pointer"
+                            }`}
+                          >
+                            {installed ? `✓ ${preset.name}` : `+ ${preset.name}`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
                   {Object.entries(mcps).map(([name, srv]) => {
                     const probe = probes[name];
                     const isProbing = probingName === name;
@@ -828,13 +963,23 @@ export default function App() {
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
                             <button
+                              onClick={() => setEditingMcp(name)}
+                              className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs flex items-center gap-1 cursor-pointer"
+                            >
+                              <Pencil className="w-3 h-3 text-violet-300" /> Edit
+                            </button>
+                            <button
                               disabled={isProbing}
                               onClick={async () => {
                                 setProbingName(name);
                                 try {
                                   const res = await api.checkMcp(name);
                                   setProbes((p) => ({ ...p, [name]: res }));
-                                  notify(`${res.ok ? "✓" : "✗"} ${res.name} (${res.latency_ms}ms): ${res.detail}`);
+                                  notify(
+                                    `${res.ok ? "✓" : "✗"} ${res.name} (${res.latency_ms}ms): ${res.detail}`,
+                                    "probe",
+                                    res.ok ? "ok" : "warn"
+                                  );
                                 } finally {
                                   setProbingName(null);
                                 }
@@ -888,6 +1033,7 @@ export default function App() {
                       </div>
                     );
                   })}
+                  </div>
                 </div>
               ) : (
                 <div className="overflow-x-auto border border-white/10 rounded-2xl t3-panel">
@@ -988,13 +1134,38 @@ export default function App() {
                         setGitSkillUrl("");
                         setGitSkillPath("");
                         setSelectedSkill(installed);
-                        notify(`Installed skill '${installed}'`);
+                        notify(`Installed skill '${installed}'`, "skill", "ok");
                         refresh();
                       }}
                       className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium cursor-pointer"
                     >
                       Install
                     </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {SKILL_CATALOG.map((preset) => {
+                      const exists = skills.some((s) => s.name === preset.name);
+                      return (
+                        <button
+                          key={preset.name}
+                          disabled={exists}
+                          onClick={async () => {
+                            await api.createSkill(preset.name, preset.description);
+                            await api.writeSkillContent(preset.name, preset.content);
+                            setSelectedSkill(preset.name);
+                            notify(`Added skill template '${preset.name}'`, "catalog", "ok");
+                            refresh();
+                          }}
+                          className={`px-2 py-0.5 rounded-md text-[11px] border ${
+                            exists
+                              ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                              : "bg-[#09080d] border-white/10 hover:border-violet-500/40 text-zinc-300 cursor-pointer"
+                          }`}
+                        >
+                          {exists ? `✓ ${preset.name}` : `+ ${preset.name}`}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -1555,10 +1726,17 @@ export default function App() {
             </div>
           )}
         </div>
+
+        <ActivityConsole
+          open={consoleOpen}
+          onToggle={() => setConsoleOpen((v) => !v)}
+          logs={logs}
+          onClear={() => setLogs([])}
+        />
       </main>
 
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl bg-[#161321] border border-violet-500/40 text-violet-100 text-xs shadow-[0_10px_40px_rgba(0,0,0,0.6)] flex items-center gap-3">
+        <div className="fixed bottom-12 right-5 z-50 px-4 py-2.5 rounded-xl bg-[#161321] border border-violet-500/40 text-violet-100 text-xs shadow-[0_10px_40px_rgba(0,0,0,0.6)] flex items-center gap-3">
           <span>{toast}</span>
           <button onClick={() => setToast(null)} className="text-violet-400 hover:text-white cursor-pointer">
             ×
@@ -1576,6 +1754,18 @@ export default function App() {
         diffs={diffs}
         onClose={() => setDiffOpen(false)}
         onApplySync={handleSync}
+      />
+      <McpEditorDrawer
+        open={Boolean(editingMcp)}
+        name={editingMcp}
+        server={editingMcp ? mcps[editingMcp] ?? null : null}
+        secretKeys={secrets}
+        onClose={() => setEditingMcp(null)}
+        onSave={async (payload) => {
+          await api.upsertMcp(payload);
+          notify(`Updated MCP '${payload.name}'`, "mcp", "ok");
+          refresh();
+        }}
       />
     </div>
   );

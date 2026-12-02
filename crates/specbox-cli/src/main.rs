@@ -104,6 +104,11 @@ enum Commands {
         #[arg(long, default_value_t = 4040)]
         port: u16,
     },
+    /// Watch ~/.specbox for changes and auto-sync to enabled agents
+    Watch {
+        #[arg(long, default_value_t = 2)]
+        interval_secs: u64,
+    },
 }
 
 #[derive(Subcommand)]
@@ -823,7 +828,77 @@ fn main() -> Result<()> {
             let rt = tokio::runtime::Runtime::new()?;
             rt.block_on(server::run_server(cli.root, port))?;
         }
+        Commands::Watch { interval_secs } => {
+            let store = resolve_store(cli.root, false)?;
+            let home = home_dir()?;
+            let cwd = std::env::current_dir().ok();
+            println!(
+                "{} Watching {} every {}s (Ctrl+C to stop)...",
+                "•".cyan(),
+                store.root().display(),
+                interval_secs
+            );
+            let mut last_sig = dir_signature(store.root());
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(interval_secs));
+                let sig = dir_signature(store.root());
+                if sig != last_sig {
+                    last_sig = sig;
+                    match sync_all(&store, &home, cwd.as_deref(), false, None) {
+                        Ok(rep) => {
+                            let changed = rep
+                                .targets
+                                .iter()
+                                .filter(|t| t.mcp_changed || t.instructions_changed || t.skills_synced > 0)
+                                .count();
+                            println!(
+                                "{} Auto-synced profile '{}' ({} target(s) checked)",
+                                "✓".green(),
+                                rep.profile_name,
+                                changed
+                            );
+                        }
+                        Err(e) => eprintln!("{} Auto-sync failed: {e}", "✗".red()),
+                    }
+                }
+            }
+        }
     }
 
     Ok(())
+}
+
+fn dir_signature(root: &std::path::Path) -> u64 {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    let watch_paths = [
+        root.join("specbox.toml"),
+        root.join("mcps.toml"),
+        root.join("memory.toml"),
+        root.join("secrets.toml"),
+    ];
+    for p in &watch_paths {
+        if let Ok(meta) = fs::metadata(p) {
+            if let Ok(mtime) = meta.modified() {
+                p.hash(&mut hasher);
+                mtime.hash(&mut hasher);
+            }
+        }
+    }
+    for sub in ["skills", "rules", "profiles"] {
+        let dir = root.join(sub);
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if let Ok(meta) = fs::metadata(&path) {
+                    if let Ok(mtime) = meta.modified() {
+                        path.hash(&mut hasher);
+                        mtime.hash(&mut hasher);
+                    }
+                }
+            }
+        }
+    }
+    hasher.finish()
 }
