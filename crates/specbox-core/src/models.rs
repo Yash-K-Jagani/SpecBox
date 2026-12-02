@@ -165,6 +165,9 @@ pub struct GlobalConfig {
     /// Optional per-rule target restrictions (if absent, applies to all enabled targets).
     #[serde(default)]
     pub rule_targets: BTreeMap<String, Vec<TargetId>>,
+    /// Disabled individual MCP tools in `"mcp_name:tool_name"` format.
+    #[serde(default)]
+    pub disabled_tools: Vec<String>,
 }
 
 impl Default for GlobalConfig {
@@ -178,6 +181,7 @@ impl Default for GlobalConfig {
             workspaces: Vec::new(),
             skill_targets: BTreeMap::new(),
             rule_targets: BTreeMap::new(),
+            disabled_tools: Vec::new(),
         }
     }
 }

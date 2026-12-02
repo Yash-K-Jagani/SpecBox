@@ -209,6 +209,17 @@ impl Store {
         self.save_config(&cfg)
     }
 
+    pub fn set_tool_enabled(&self, mcp: &str, tool: &str, enabled: bool) -> Result<()> {
+        let key = format!("{mcp}:{tool}");
+        let mut cfg = self.load_config()?;
+        if enabled {
+            cfg.disabled_tools.retain(|k| k != &key);
+        } else if !cfg.disabled_tools.contains(&key) {
+            cfg.disabled_tools.push(key);
+        }
+        self.save_config(&cfg)
+    }
+
     // --- Sync State ---
 
     pub fn load_state(&self) -> Result<SyncState> {

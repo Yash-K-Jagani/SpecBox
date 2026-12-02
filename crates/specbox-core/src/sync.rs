@@ -125,13 +125,17 @@ pub fn sync_all(
         }
     }
 
-    let snapshot_id = if !dry_run && !specs.is_empty() {
-        Some(create_snapshot(store, &bundle.profile_name, &specs)?)
-    } else {
-        None
-    };
-
-    let mut summaries = Vec::new();
+    // Pre-compute whether any target file will change; only snapshot when needed.
+    let mut any_file_change = false;
+    let mut prepared: Vec<(
+        Option<TargetId>,
+        TargetSpec,
+        BTreeMap<String, McpServer>,
+        Vec<String>,
+        Vec<crate::models::SkillEntry>,
+        Vec<String>,
+        String,
+    )> = Vec::with_capacity(specs.len());
 
     for (maybe_builtin, spec) in specs {
         let desired_mcps: BTreeMap<String, McpServer> = bundle
@@ -148,14 +152,6 @@ pub fn sync_all(
         let prev_mcps = maybe_builtin
             .and_then(|tid| state.managed_mcps.get(&tid).cloned())
             .unwrap_or_default();
-        let mcp_changed = write_target_mcps(&spec, &desired_mcps, &prev_mcps, dry_run)?;
-        if !dry_run {
-            if let Some(tid) = maybe_builtin {
-                state
-                    .managed_mcps
-                    .insert(tid, desired_mcps.keys().cloned().collect());
-            }
-        }
 
         let target_skills: Vec<_> = bundle
             .skills
@@ -171,25 +167,6 @@ pub fn sync_all(
         let prev_skills = maybe_builtin
             .and_then(|tid| state.managed_skills.get(&tid).cloned())
             .unwrap_or_default();
-        let (skills_synced, skills_removed) = if let Some(skills_dir) = &spec.skills_dir {
-            sync_skills_dir(
-                skills_dir,
-                &target_skills,
-                &prev_skills,
-                cfg.skill_sync_mode,
-                dry_run,
-            )?
-        } else {
-            (0, 0)
-        };
-        if !dry_run {
-            if let Some(tid) = maybe_builtin {
-                state.managed_skills.insert(
-                    tid,
-                    target_skills.iter().map(|s| s.name.clone()).collect(),
-                );
-            }
-        }
 
         let target_rules: Vec<_> = bundle
             .rules
@@ -203,20 +180,114 @@ pub fn sync_all(
             .collect();
         let target_block = render_instructions_block_parts(&target_rules, &bundle.memories);
 
-        let instructions_changed = if let Some(instr_path) = &spec.instructions_file {
-            write_managed_markdown_block(instr_path, &target_block, dry_run)?
-        } else {
-            false
-        };
+        if !dry_run && !any_file_change {
+            if let Ok((_, _, mc)) = preview_target_mcps(&spec, &desired_mcps, &prev_mcps) {
+                if mc {
+                    any_file_change = true;
+                }
+            }
+            if !any_file_change {
+                if let Some(ip) = &spec.instructions_file {
+                    if let Ok((_, _, ic)) = preview_managed_markdown_block(ip, &target_block) {
+                        if ic {
+                            any_file_change = true;
+                        }
+                    }
+                }
+            }
+        }
 
-        summaries.push(TargetSyncSummary {
-            target: spec.display_name,
-            mcp_changed,
-            mcp_count: desired_mcps.len(),
-            skills_synced,
-            skills_removed,
-            instructions_changed,
+        prepared.push((
+            maybe_builtin,
+            spec,
+            desired_mcps,
+            prev_mcps,
+            target_skills,
+            prev_skills,
+            target_block,
+        ));
+    }
+
+    let snapshot_id = if !dry_run && any_file_change {
+        let snap_specs: Vec<_> = prepared
+            .iter()
+            .map(|(tid, sp, ..)| (*tid, sp.clone()))
+            .collect();
+        Some(create_snapshot(store, &bundle.profile_name, &snap_specs)?)
+    } else {
+        None
+    };
+
+    let skill_sync_mode = cfg.skill_sync_mode;
+    let results: Vec<Result<(Option<TargetId>, Vec<String>, Vec<String>, TargetSyncSummary)>> =
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = prepared
+                .into_iter()
+                .map(
+                    |(
+                        maybe_builtin,
+                        spec,
+                        desired_mcps,
+                        prev_mcps,
+                        target_skills,
+                        prev_skills,
+                        target_block,
+                    )| {
+                        scope.spawn(move || {
+                            let mcp_changed =
+                                write_target_mcps(&spec, &desired_mcps, &prev_mcps, dry_run)?;
+                            let (skills_synced, skills_removed) =
+                                if let Some(skills_dir) = &spec.skills_dir {
+                                    sync_skills_dir(
+                                        skills_dir,
+                                        &target_skills,
+                                        &prev_skills,
+                                        skill_sync_mode,
+                                        dry_run,
+                                    )?
+                                } else {
+                                    (0, 0)
+                                };
+                            let instructions_changed =
+                                if let Some(instr_path) = &spec.instructions_file {
+                                    write_managed_markdown_block(
+                                        instr_path,
+                                        &target_block,
+                                        dry_run,
+                                    )?
+                                } else {
+                                    false
+                                };
+
+                            let mcp_keys: Vec<String> = desired_mcps.keys().cloned().collect();
+                            let skill_names: Vec<String> =
+                                target_skills.iter().map(|s| s.name.clone()).collect();
+                            let summary = TargetSyncSummary {
+                                target: spec.display_name,
+                                mcp_changed,
+                                mcp_count: mcp_keys.len(),
+                                skills_synced,
+                                skills_removed,
+                                instructions_changed,
+                            };
+                            Ok((maybe_builtin, mcp_keys, skill_names, summary))
+                        })
+                    },
+                )
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
         });
+
+    let mut summaries = Vec::with_capacity(results.len());
+    for item in results {
+        let (maybe_builtin, mcp_keys, skill_names, summary) = item?;
+        if !dry_run {
+            if let Some(tid) = maybe_builtin {
+                state.managed_mcps.insert(tid, mcp_keys);
+                state.managed_skills.insert(tid, skill_names);
+            }
+        }
+        summaries.push(summary);
     }
 
     if !dry_run {
@@ -709,6 +780,9 @@ fn sync_skills_dir(
     for skill in desired_skills {
         let dest = target_skills_dir.join(&skill.name);
         if !dry_run {
+            if skill_dest_is_up_to_date(&skill.path, &dest) {
+                continue;
+            }
             if dest.exists() || dest.is_symlink() {
                 remove_dir_or_link(&dest)?;
             }
@@ -727,6 +801,26 @@ fn sync_skills_dir(
     }
 
     Ok((synced, removed))
+}
+
+fn skill_dest_is_up_to_date(src: &Path, dst: &Path) -> bool {
+    if let Ok(target) = fs::read_link(dst) {
+        if target == src {
+            return true;
+        }
+    }
+    let src_md = src.join("SKILL.md");
+    let dst_md = dst.join("SKILL.md");
+    let (Ok(sm), Ok(dm)) = (fs::metadata(&src_md), fs::metadata(&dst_md)) else {
+        return false;
+    };
+    if sm.len() != dm.len() {
+        return false;
+    }
+    match (sm.modified(), dm.modified()) {
+        (Ok(st), Ok(dt)) => dt >= st,
+        _ => false,
+    }
 }
 
 fn remove_dir_or_link(path: &Path) -> Result<()> {

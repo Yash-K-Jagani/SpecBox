@@ -3,7 +3,9 @@ use std::fs;
 use tempfile::TempDir;
 
 use specbox_core::{
-    import_from_targets, sync_all, McpServer, MemoryScope, Profile, Store, TargetId,
+    build_full_context, import_from_targets, list_snapshots, mask_mcp_secrets, rollback_snapshot,
+    security_audit, sync_all, upsert_sandbox, upsert_sdk, EnvKind, McpServer, MemoryScope, Profile,
+    SandboxEnv, SdkEntry, SdkLanguage, Store,
 };
 
 #[test]
@@ -214,4 +216,83 @@ fn test_profile_filtering_project_override_and_crud() {
     assert_eq!(bundle.profile_name, "work");
     assert!(bundle.mcps.contains_key("a"));
     assert!(bundle.mcps.contains_key("b"));
+}
+
+#[test]
+fn test_security_audit_masking_tool_permissions_and_rollback() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let store = Store::init(home.join(".specbox")).unwrap();
+
+    // Plaintext secret should be flagged by security_audit and masked by mask_mcp_secrets
+    let bad_srv = McpServer {
+        enabled: true,
+        description: None,
+        command: Some("npx".into()),
+        args: vec![],
+        env: BTreeMap::from([("GITHUB_TOKEN".into(), "ghp_secret123456".into())]),
+        url: None,
+        headers: BTreeMap::new(),
+        targets: None,
+    };
+    store.upsert_mcp("github", bad_srv.clone()).unwrap();
+
+    let findings = security_audit(&store).unwrap();
+    assert!(findings.iter().any(|f| f.category == "Plaintext Secret"));
+
+    let masked = mask_mcp_secrets(&bad_srv);
+    assert_eq!(masked.env.get("GITHUB_TOKEN").unwrap(), "***REDACTED***");
+
+    // Tool-level permissions
+    store.set_tool_enabled("github", "delete_repo", false).unwrap();
+    assert!(store
+        .load_config()
+        .unwrap()
+        .disabled_tools
+        .contains(&"github:delete_repo".to_string()));
+    store.set_tool_enabled("github", "delete_repo", true).unwrap();
+    assert!(store.load_config().unwrap().disabled_tools.is_empty());
+
+    // Environments & SDKs + full context
+    upsert_sandbox(
+        &store,
+        SandboxEnv {
+            id: "local-dev".into(),
+            name: "Local Dev".into(),
+            kind: EnvKind::Local,
+            path: Some(home.display().to_string()),
+            target: Some("rust".into()),
+            notes: None,
+            env: BTreeMap::new(),
+            enabled: true,
+        },
+    )
+    .unwrap();
+    upsert_sdk(
+        &store,
+        SdkEntry {
+            id: "rmcp".into(),
+            name: "Rust MCP SDK".into(),
+            language: SdkLanguage::Rust,
+            package: "rmcp".into(),
+            version: None,
+            docs_url: None,
+            env_key: None,
+            notes: None,
+            enabled: true,
+        },
+    )
+    .unwrap();
+
+    let ctx = build_full_context(&store, &home, None).unwrap();
+    assert_eq!(ctx.sandboxes.len(), 1);
+    assert_eq!(ctx.sdks.len(), 1);
+    assert_eq!(ctx.mcps.get("github").unwrap().env.get("GITHUB_TOKEN").unwrap(), "***REDACTED***");
+
+    // Sync creates snapshot, then rollback restores pre-sync state
+    let rep = sync_all(&store, &home, None, false, None).unwrap();
+    let snap_id = rep.snapshot_id.expect("snapshot should be created on first sync");
+    assert_eq!(list_snapshots(&store).unwrap().len(), 1);
+    let restored = rollback_snapshot(&store, &snap_id).unwrap();
+    assert!(restored >= 1);
 }

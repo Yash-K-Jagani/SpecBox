@@ -9,10 +9,10 @@ use specbox_core::{
     detect_workspace_sdks, doctor, import_from_targets, inspect_agents, install_skill_from_git,
     list_secret_keys, list_snapshots, load_environments, load_sdks, load_tools_cache,
     preview_sync_diffs, probe_mcp, remove_sandbox, remove_sdk, remove_secret, rollback_snapshot,
-    save_tools_cache_entry, set_secret, sync_all, upsert_sandbox, upsert_sdk, AgentStatus,
-    BackupStatus, CustomTarget, EnvDiscoveryReport, EnvKind, FileDiff, McpConfigFormat, McpServer,
-    MemoryEntry, MemoryScope, ProbeResult, Profile, RuleEntry, SandboxEnv, SdkEntry, SdkLanguage,
-    SkillEntry, SnapshotInfo, Store, TargetId,
+    save_tools_cache_entry, security_audit, set_secret, sync_all, upsert_sandbox, upsert_sdk,
+    AgentStatus, BackupStatus, CustomTarget, EnvDiscoveryReport, EnvKind, FileDiff, McpConfigFormat,
+    McpServer, MemoryEntry, MemoryScope, ProbeResult, Profile, RuleEntry, SandboxEnv, SdkEntry,
+    SdkLanguage, SecurityFinding, SkillEntry, SnapshotInfo, Store, TargetId,
 };
 
 #[derive(Serialize)]
@@ -710,6 +710,26 @@ fn delete_sdk(id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn run_security_audit() -> Result<Vec<SecurityFinding>, String> {
+    security_audit(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_disabled_tools() -> Result<Vec<String>, String> {
+    open_store()?
+        .load_config()
+        .map(|c| c.disabled_tools)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_tool_enabled(mcp: String, tool: String, enabled: bool) -> Result<(), String> {
+    open_store()?
+        .set_tool_enabled(&mcp, &tool, enabled)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn list_secrets() -> Result<Vec<String>, String> {
     list_secret_keys(&open_store()?).map_err(|e| e.to_string())
 }
@@ -825,6 +845,9 @@ fn main() {
             detect_sdks,
             save_sdk,
             delete_sdk,
+            run_security_audit,
+            get_disabled_tools,
+            set_tool_enabled,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpecBox desktop app");

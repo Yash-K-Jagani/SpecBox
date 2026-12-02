@@ -11,9 +11,9 @@ use specbox_core::{
     backup_init, backup_pull, backup_push, build_full_context, detect_environments,
     detect_workspace_sdks, doctor, import_from_targets, install_skill_from_git, list_secret_keys,
     list_snapshots, load_environments, load_sdks, probe_all_mcps, remove_sandbox, remove_sdk,
-    remove_secret, rollback_snapshot, serve_mcp_stdio, set_secret, sync_all, upsert_sandbox,
-    upsert_sdk, EnvKind, McpServer, MemoryScope, Profile, SandboxEnv, SdkEntry, SdkLanguage,
-    Store, TargetId,
+    remove_secret, rollback_snapshot, security_audit, serve_mcp_stdio, set_secret, sync_all,
+    upsert_sandbox, upsert_sdk, EnvKind, McpServer, MemoryScope, Profile, SandboxEnv, SdkEntry,
+    SdkLanguage, Store, TargetId,
 };
 
 #[derive(Parser)]
@@ -128,6 +128,8 @@ enum Commands {
     SelfRegister,
     /// Print full JSON context (MCPs, tools, agents, skills, rules, memory, sandboxes)
     Context,
+    /// Run security audit for plaintext secrets and unsafe configurations
+    Audit,
 }
 
 #[derive(Subcommand)]
@@ -1070,6 +1072,24 @@ fn main() -> Result<()> {
             let cwd = std::env::current_dir().ok();
             let ctx = build_full_context(&store, &home, cwd.as_deref())?;
             println!("{}", serde_json::to_string_pretty(&ctx)?);
+        }
+        Commands::Audit => {
+            let store = resolve_store(cli.root, false)?;
+            let findings = security_audit(&store)?;
+            if findings.is_empty() {
+                println!("{} Security audit passed with 0 findings.", "✓".green().bold());
+            } else {
+                for f in findings {
+                    println!(
+                        "  {} [{}] {}: {} -> {}",
+                        "!".yellow().bold(),
+                        f.severity,
+                        f.target,
+                        f.message,
+                        f.remediation
+                    );
+                }
+            }
         }
     }
 

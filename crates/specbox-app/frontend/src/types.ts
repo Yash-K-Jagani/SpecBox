@@ -54,6 +54,14 @@ export interface SdkEntry {
   enabled: boolean;
 }
 
+export interface SecurityFinding {
+  severity: string;
+  category: string;
+  target: string;
+  message: string;
+  remediation: string;
+}
+
 export interface StatusDto {
   initialized: boolean;
   store_path: string;

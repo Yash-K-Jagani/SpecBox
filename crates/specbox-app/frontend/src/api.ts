@@ -13,6 +13,7 @@ import type {
   SandboxEnv,
   SdkEntry,
   SdkLanguage,
+  SecurityFinding,
   SkillEntry,
   SnapshotInfo,
   StatusDto,
@@ -228,4 +229,10 @@ export const api = {
     }),
   deleteSdk: (id: string) =>
     invoke<void>("delete_sdk", { id }),
+  runSecurityAudit: () =>
+    invoke<SecurityFinding[]>("run_security_audit"),
+  getDisabledTools: () =>
+    invoke<string[]>("get_disabled_tools"),
+  setToolEnabled: (mcp: string, tool: string, enabled: boolean) =>
+    invoke<void>("set_tool_enabled", { mcp, tool, enabled }),
 };

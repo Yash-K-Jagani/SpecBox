@@ -51,6 +51,7 @@ import type {
   SandboxEnv,
   SdkEntry,
   SdkLanguage,
+  SecurityFinding,
   SkillEntry,
   SnapshotInfo,
   StatusDto,
@@ -163,6 +164,8 @@ export default function App() {
   const [sdkPkg, setSdkPkg] = useState("");
   const [sdkLang, setSdkLang] = useState<SdkLanguage>("type-script");
   const [sdkEnvKey, setSdkEnvKey] = useState("");
+  const [disabledTools, setDisabledTools] = useState<string[]>([]);
+  const [securityFindings, setSecurityFindings] = useState<SecurityFinding[]>([]);
 
   // Forms
   const [mcpName, setMcpName] = useState("");
@@ -220,7 +223,7 @@ export default function App() {
       const s = await api.getStatus(activeWorkspace);
       setStatus(s);
       if (!s.initialized) return;
-      const [ag, m, sk, ru, me, pr, se, sn, ws, bk, df, tc, srt, sbs, sdkList] = await Promise.all([
+      const [ag, m, sk, ru, me, pr, se, sn, ws, bk, df, tc, srt, sbs, sdkList, dt] = await Promise.all([
         api.getAgents(),
         api.listMcps(),
         api.listSkills(),
@@ -236,6 +239,7 @@ export default function App() {
         api.getSkillRuleTargets(),
         api.listSandboxes(),
         api.listSdks(),
+        api.getDisabledTools(),
       ]);
       setAgents(ag);
       setMcps(m);
@@ -269,6 +273,7 @@ export default function App() {
       setRuleTargets(srt.rule_targets);
       setSandboxes(sbs);
       setSdks(sdkList);
+      setDisabledTools(dt);
     } catch (e) {
       notify(String(e), "app", "error");
     }
@@ -281,6 +286,7 @@ export default function App() {
   useEffect(() => {
     if (tab === "doctor" && status?.initialized) {
       api.runDoctor().then(setDoctorChecks).catch((e) => notify(String(e), "doctor", "error"));
+      api.runSecurityAudit().then(setSecurityFindings).catch((e) => notify(String(e), "audit", "error"));
     }
   }, [tab, status?.initialized, notify]);
 
@@ -636,7 +642,7 @@ export default function App() {
             </button>
           </div>
             <span className="text-[11px] font-mono text-zinc-500">
-            v0.2.0 · {pendingChanges === 0 ? "Synced" : `${pendingChanges} pending`}
+            v0.3.0 · {pendingChanges === 0 ? "Synced" : `${pendingChanges} pending`}
           </span>
         </div>
       </aside>
@@ -1064,23 +1070,43 @@ export default function App() {
                               <th className="text-left px-4 py-2.5 font-medium">MCP</th>
                               <th className="text-left px-4 py-2.5 font-medium">Description</th>
                               <th className="text-left px-4 py-2.5 font-medium">Available To</th>
+                              <th className="text-right px-4 py-2.5 font-medium">Permission</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[#1d1d22]">
-                            {filtered.map((t) => (
-                              <tr key={`${t.mcpName}:${t.toolName}`} className="hover:bg-white/[0.02]">
-                                <td className="px-4 py-2.5 font-mono font-semibold text-zinc-100">
-                                  {t.toolName}
-                                </td>
-                                <td className="px-4 py-2.5 font-mono text-zinc-300">{t.mcpName}</td>
-                                <td className="px-4 py-2.5 text-zinc-400 max-w-md truncate">
-                                  {t.description || "—"}
-                                </td>
-                                <td className="px-4 py-2.5 font-mono text-zinc-500">
-                                  {t.targets}
-                                </td>
-                              </tr>
-                            ))}
+                            {filtered.map((t) => {
+                              const toolKey = `${t.mcpName}:${t.toolName}`;
+                              const isDisabled = disabledTools.includes(toolKey);
+                              return (
+                                <tr key={toolKey} className="hover:bg-white/[0.02]">
+                                  <td className={`px-4 py-2.5 font-mono font-semibold ${isDisabled ? "text-zinc-500 line-through" : "text-zinc-100"}`}>
+                                    {t.toolName}
+                                  </td>
+                                  <td className="px-4 py-2.5 font-mono text-zinc-300">{t.mcpName}</td>
+                                  <td className="px-4 py-2.5 text-zinc-400 max-w-md truncate">
+                                    {t.description || "—"}
+                                  </td>
+                                  <td className="px-4 py-2.5 font-mono text-zinc-500">
+                                    {t.targets}
+                                  </td>
+                                  <td className="px-4 py-2.5 text-right">
+                                    <button
+                                      onClick={async () => {
+                                        await api.setToolEnabled(t.mcpName, t.toolName, isDisabled);
+                                        refresh();
+                                      }}
+                                      className={`px-2 py-0.5 rounded text-[11px] border cursor-pointer ${
+                                        isDisabled
+                                          ? "border-rose-500/30 bg-rose-500/10 text-rose-300"
+                                          : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                      }`}
+                                    >
+                                      {isDisabled ? "Blocked" : "Allowed"}
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
                           </tbody>
                         </table>
                       </div>
@@ -2427,28 +2453,63 @@ export default function App() {
               )}
 
               {tab === "doctor" && (
-                <div className="max-w-4xl mx-auto t3-card rounded-xl overflow-hidden">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="border-b border-[#222227] text-zinc-400">
-                        <th className="text-left px-4 py-2.5 font-medium">Check</th>
-                        <th className="text-left px-4 py-2.5 font-medium">Result</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#1d1d22]">
-                      {doctorChecks.map((c, i) => (
-                        <tr key={i}>
-                          <td className="px-4 py-2.5 text-zinc-200">
-                            [{c.category}] {c.name}
-                          </td>
-                          <td className={`px-4 py-2.5 font-mono ${c.ok ? "text-emerald-400" : "text-amber-300"}`}>
-                            {c.ok ? "✓ " : "! "}
-                            {c.detail}
-                          </td>
+                <div className="max-w-4xl mx-auto space-y-4">
+                  <div className="t3-card rounded-xl overflow-hidden">
+                    <div className="px-4 py-2.5 border-b border-[#222227] flex items-center justify-between">
+                      <span className="text-xs font-semibold text-zinc-200">Security Audit</span>
+                      <span
+                        className={`text-[11px] font-mono ${
+                          securityFindings.length === 0 ? "text-emerald-400" : "text-amber-300"
+                        }`}
+                      >
+                        {securityFindings.length === 0
+                          ? "✓ 0 findings"
+                          : `${securityFindings.length} finding(s)`}
+                      </span>
+                    </div>
+                    {securityFindings.length > 0 && (
+                      <div className="divide-y divide-[#1d1d22]">
+                        {securityFindings.map((f, i) => (
+                          <div key={i} className="px-4 py-2.5 text-xs space-y-0.5">
+                            <div className="flex items-center gap-2">
+                              <span className="uppercase font-mono text-[10px] px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300">
+                                {f.severity}
+                              </span>
+                              <span className="font-semibold text-zinc-200">
+                                [{f.category}] {f.target}
+                              </span>
+                            </div>
+                            <div className="text-zinc-400">{f.message}</div>
+                            <div className="text-zinc-500 font-mono text-[11px]">{f.remediation}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="t3-card rounded-xl overflow-hidden">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-[#222227] text-zinc-400">
+                          <th className="text-left px-4 py-2.5 font-medium">Check</th>
+                          <th className="text-left px-4 py-2.5 font-medium">Result</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody className="divide-y divide-[#1d1d22]">
+                        {doctorChecks.map((c, i) => (
+                          <tr key={i}>
+                            <td className="px-4 py-2.5 text-zinc-200">
+                              [{c.category}] {c.name}
+                            </td>
+                            <td className={`px-4 py-2.5 font-mono ${c.ok ? "text-emerald-400" : "text-amber-300"}`}>
+                              {c.ok ? "✓ " : "! "}
+                              {c.detail}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               )}
             </div>

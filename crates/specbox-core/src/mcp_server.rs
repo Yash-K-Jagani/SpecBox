@@ -9,6 +9,7 @@ use crate::error::Result;
 use crate::models::{McpServer, MemoryEntry, RuleEntry, SkillEntry};
 use crate::probe::{load_tools_cache, ProbeResult};
 use crate::sdks::{load_sdks, SdkEntry};
+use crate::security::mask_mcp_secrets;
 use crate::store::Store;
 use crate::sync::{inspect_agents, AgentStatus};
 
@@ -36,7 +37,12 @@ pub fn build_full_context(
     let cfg = store.load_config()?;
     let bundle = store.resolve_bundle(project_dir)?;
     let agents = inspect_agents(store, home_dir)?;
-    let mcps = store.load_mcps()?.servers;
+    let mcps: BTreeMap<String, McpServer> = store
+        .load_mcps()?
+        .servers
+        .into_iter()
+        .map(|(k, v)| (k, mask_mcp_secrets(&v)))
+        .collect();
     let cached_tools = load_tools_cache(store)?;
     let sandboxes = load_environments(store)?.sandboxes;
     let detected_environments = detect_environments();
@@ -215,8 +221,25 @@ fn handle_tool_call(store: &Store, home_dir: &Path, name: &str, args: &Value) ->
             }))
         }
         "specbox_list_agents" => Ok(serde_json::to_value(inspect_agents(store, home_dir)?)?),
-        "specbox_list_mcps" => Ok(serde_json::to_value(store.load_mcps()?.servers)?),
-        "specbox_list_tools" => Ok(serde_json::to_value(load_tools_cache(store)?)?),
+        "specbox_list_mcps" => {
+            let masked: BTreeMap<String, McpServer> = store
+                .load_mcps()?
+                .servers
+                .into_iter()
+                .map(|(k, v)| (k, mask_mcp_secrets(&v)))
+                .collect();
+            Ok(serde_json::to_value(masked)?)
+        }
+        "specbox_list_tools" => {
+            let cfg = store.load_config()?;
+            let mut cache = load_tools_cache(store)?;
+            for (mcp_name, probe) in cache.iter_mut() {
+                probe.tools.retain(|t| {
+                    !cfg.disabled_tools.contains(&format!("{mcp_name}:{}", t.name))
+                });
+            }
+            Ok(serde_json::to_value(cache)?)
+        }
         "specbox_list_skills" => {
             if let Some(skill_name) = args.get("name").and_then(|v| v.as_str()) {
                 let content = store.read_skill_content(skill_name)?;

@@ -16,9 +16,9 @@ use specbox_core::{
     detect_workspace_sdks, doctor, import_from_targets, inspect_agents, install_skill_from_git,
     list_secret_keys, list_snapshots, load_environments, load_sdks, load_tools_cache,
     preview_sync_diffs, probe_mcp, remove_sandbox, remove_sdk, remove_secret, rollback_snapshot,
-    save_tools_cache_entry, set_secret, sync_all, upsert_sandbox, upsert_sdk, CustomTarget,
-    EnvKind, McpConfigFormat, McpServer, MemoryScope, Profile, SandboxEnv, SdkEntry, SdkLanguage,
-    Store, TargetId,
+    save_tools_cache_entry, security_audit, set_secret, sync_all, upsert_sandbox, upsert_sdk,
+    CustomTarget, EnvKind, McpConfigFormat, McpServer, MemoryScope, Profile, SandboxEnv, SdkEntry,
+    SdkLanguage, SecurityFinding, Store, TargetId,
 };
 
 static FRONTEND_DIST: Dir = include_dir!("$CARGO_MANIFEST_DIR/../specbox-app/frontend/dist");
@@ -119,6 +119,9 @@ pub async fn run_server(root: Option<PathBuf>, port: u16) -> anyhow::Result<()> 
         .route("/api/detect_sdks", post(api_detect_sdks))
         .route("/api/save_sdk", post(api_save_sdk))
         .route("/api/delete_sdk", post(api_delete_sdk))
+        .route("/api/run_security_audit", post(api_run_security_audit))
+        .route("/api/get_disabled_tools", post(api_get_disabled_tools))
+        .route("/api/set_tool_enabled", post(api_set_tool_enabled))
         .route("/", get(serve_index))
         .route("/{*path}", get(serve_static))
         .with_state(state);
@@ -692,5 +695,20 @@ async fn api_save_sdk(State(s): State<Arc<AppState>>, Json(r): Json<SaveSdkReq>)
 
 async fn api_delete_sdk(State(s): State<Arc<AppState>>, Json(r): Json<IdReq>) -> Result<Json<()>, (StatusCode, String)> {
     remove_sdk(&s.open_store()?, &r.id).map_err(err500)?;
+    Ok(Json(()))
+}
+
+async fn api_run_security_audit(State(s): State<Arc<AppState>>) -> Result<Json<Vec<SecurityFinding>>, (StatusCode, String)> {
+    Ok(Json(security_audit(&s.open_store()?).map_err(err500)?))
+}
+
+async fn api_get_disabled_tools(State(s): State<Arc<AppState>>) -> Result<Json<Vec<String>>, (StatusCode, String)> {
+    Ok(Json(s.open_store()?.load_config().map_err(err500)?.disabled_tools))
+}
+
+#[derive(Deserialize)]
+struct ToolToggleReq { mcp: String, tool: String, enabled: bool }
+async fn api_set_tool_enabled(State(s): State<Arc<AppState>>, Json(r): Json<ToolToggleReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.set_tool_enabled(&r.mcp, &r.tool, r.enabled).map_err(err500)?;
     Ok(Json(()))
 }
