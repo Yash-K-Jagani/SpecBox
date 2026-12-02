@@ -10,6 +10,7 @@ use crate::error::Result;
 use crate::models::{
     McpServer, ResolvedBundle, SkillSyncMode, TargetId,
 };
+use crate::secrets::resolve_mcp_secrets;
 use crate::store::{copy_dir_recursive, Store};
 
 #[derive(Debug, Clone)]
@@ -76,7 +77,7 @@ pub fn sync_all(
                     .as_ref()
                     .map_or(true, |list| list.contains(&target_id))
             })
-            .map(|(k, v)| (k.clone(), v.clone()))
+            .map(|(k, v)| (k.clone(), resolve_mcp_secrets(v)))
             .collect();
 
         let prev_mcps = state

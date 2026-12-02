@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use specbox_core::{
-    doctor, import_from_targets, sync_all, McpServer, MemoryEntry, MemoryScope, Profile,
-    RuleEntry, SkillEntry, Store, TargetId,
+    doctor, import_from_targets, list_secret_keys, remove_secret, set_secret, sync_all, McpServer,
+    MemoryEntry, MemoryScope, Profile, RuleEntry, SkillEntry, Store, TargetId,
 };
 
 #[derive(Serialize)]
@@ -312,6 +312,21 @@ fn run_doctor() -> Result<Vec<DoctorDto>, String> {
         .collect())
 }
 
+#[tauri::command]
+fn list_secrets() -> Result<Vec<String>, String> {
+    list_secret_keys(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_secret(key: String, value: String) -> Result<(), String> {
+    set_secret(&open_store()?, &key, &value).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_secret(key: String) -> Result<(), String> {
+    remove_secret(&open_store()?, &key).map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -334,6 +349,9 @@ fn main() {
             create_profile,
             list_targets,
             set_target_enabled,
+            list_secrets,
+            save_secret,
+            delete_secret,
             sync_now,
             import_targets,
             run_doctor,

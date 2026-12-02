@@ -6,7 +6,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use specbox_core::{
-    doctor, import_from_targets, sync_all, McpServer, MemoryScope, Profile, Store, TargetId,
+    doctor, import_from_targets, list_secret_keys, remove_secret, set_secret, sync_all, McpServer,
+    MemoryScope, Profile, Store, TargetId,
 };
 
 #[derive(Parser)]
@@ -72,6 +73,17 @@ enum Commands {
     Target {
         #[command(subcommand)]
         action: TargetCmd,
+    },
+    /// Manage secrets in the OS keyring (referenced via ${secret:KEY})
+    Secret {
+        #[command(subcommand)]
+        action: SecretCmd,
+    },
+    /// Initialize a per-project .specbox.toml in the current directory
+    ProjectInit {
+        /// Optional profile name to bind to this project
+        #[arg(long)]
+        profile: Option<String>,
     },
 }
 
@@ -177,6 +189,16 @@ enum TargetCmd {
     Enable { target: TargetId },
     /// Disable a target client
     Disable { target: TargetId },
+}
+
+#[derive(Subcommand)]
+enum SecretCmd {
+    /// Store a secret in the OS keyring
+    Set { key: String, value: String },
+    /// List registered secret key names
+    List,
+    /// Remove a secret from the OS keyring
+    Remove { key: String },
 }
 
 fn parse_key_val(s: &str) -> std::result::Result<(String, String), String> {
@@ -557,6 +579,48 @@ fn main() -> Result<()> {
                     println!("{} Disabled target '{}'", "✓".green(), target);
                 }
             }
+        }
+        Commands::Secret { action } => {
+            let store = resolve_store(cli.root, false)?;
+            match action {
+                SecretCmd::Set { key, value } => {
+                    set_secret(&store, &key, &value)?;
+                    println!(
+                        "{} Stored secret '{}' in OS keyring (use ${{secret:{}}})",
+                        "✓".green(),
+                        key,
+                        key
+                    );
+                }
+                SecretCmd::List => {
+                    let keys = list_secret_keys(&store)?;
+                    if keys.is_empty() {
+                        println!("No secrets registered.");
+                    } else {
+                        for k in keys {
+                            println!("  • {}  (${{secret:{}}})", k.bold(), k);
+                        }
+                    }
+                }
+                SecretCmd::Remove { key } => {
+                    remove_secret(&store, &key)?;
+                    println!("{} Removed secret '{}'", "✓".green(), key);
+                }
+            }
+        }
+        Commands::ProjectInit { profile } => {
+            let cwd = std::env::current_dir()?;
+            let path = cwd.join(".specbox.toml");
+            if path.exists() {
+                anyhow::bail!("{} already exists", path.display());
+            }
+            let body = if let Some(p) = profile {
+                format!("profile = \"{p}\"\nmcps = []\nskills = []\nrules = []\n")
+            } else {
+                "mcps = []\nskills = []\nrules = []\n".to_string()
+            };
+            fs::write(&path, body)?;
+            println!("{} Created {}", "✓".green(), path.display());
         }
     }
 

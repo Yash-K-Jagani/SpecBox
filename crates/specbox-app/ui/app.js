@@ -10,6 +10,7 @@ const TAB_META = {
   memory: ["Memory", "Persistent facts and context synced across AI tools"],
   profiles: ["Profiles", "Switch between work, personal, and project presets"],
   targets: ["Targets", "Enable or disable supported AI client adapters"],
+  secrets: ["Secrets", "OS keyring credentials referenced via ${secret:KEY}"],
   doctor: ["Doctor", "Check target config paths and MCP command availability"],
 };
 
@@ -60,6 +61,7 @@ async function render() {
   if (activeTab === "memory") return renderMemory(content);
   if (activeTab === "profiles") return renderProfiles(content, status.active_profile);
   if (activeTab === "targets") return renderTargets(content);
+  if (activeTab === "secrets") return renderSecrets(content);
   if (activeTab === "doctor") return renderDoctor(content);
 }
 
@@ -311,6 +313,50 @@ async function renderTargets(el) {
   el.querySelectorAll("[data-toggle-target]").forEach((b) => {
     b.onclick = async () => {
       await invoke("set_target_enabled", { target: b.dataset.toggleTarget, enabled: b.dataset.enabled === "true" });
+      render();
+    };
+  });
+}
+
+async function renderSecrets(el) {
+  const keys = await invoke("list_secrets");
+  const rows = keys.map((k) => `
+    <div class="row">
+      <div>
+        <div class="row-title">${esc(k)}</div>
+        <div class="row-sub">Reference in MCP env/headers as <code>\${secret:${esc(k)}}</code></div>
+      </div>
+      <div class="row-actions">
+        <button class="btn danger" data-del-secret="${esc(k)}">Remove</button>
+      </div>
+    </div>`).join("");
+
+  el.innerHTML = `
+    <div class="form-card">
+      <div class="row-title">Store Secret in OS Keyring</div>
+      <div class="form-row">
+        <input id="sec-key" placeholder="Key name (e.g. GITHUB_TOKEN)" />
+        <input id="sec-val" type="password" placeholder="Secret value" />
+        <button id="sec-save" class="btn primary">Save Secret</button>
+      </div>
+    </div>
+    <div class="list">${rows || '<p class="muted">No secrets stored yet.</p>'}</div>`;
+
+  document.getElementById("sec-save").onclick = async () => {
+    const key = document.getElementById("sec-key").value.trim();
+    const value = document.getElementById("sec-val").value;
+    if (!key || !value) return showToast("Key and value are required");
+    try {
+      await invoke("save_secret", { key, value });
+      showToast(`Stored secret '${key}' in OS keyring`);
+      render();
+    } catch (e) { showToast(String(e)); }
+  };
+
+  el.querySelectorAll("[data-del-secret]").forEach((b) => {
+    b.onclick = async () => {
+      await invoke("delete_secret", { key: b.dataset.delSecret });
+      showToast(`Removed secret '${b.dataset.delSecret}'`);
       render();
     };
   });
