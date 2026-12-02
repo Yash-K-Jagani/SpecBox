@@ -1,9 +1,40 @@
+use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::error::{Result, SpecBoxError};
 use crate::store::Store;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BackupStatus {
+    pub initialized: bool,
+    pub remote_url: Option<String>,
+    pub dirty_files: usize,
+}
+
+pub fn backup_status(store: &Store) -> Result<BackupStatus> {
+    let root = store.root();
+    if !root.join(".git").exists() {
+        return Ok(BackupStatus {
+            initialized: false,
+            remote_url: None,
+            dirty_files: 0,
+        });
+    }
+    let remote_url = run_git(root, &["remote", "get-url", "origin"])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let dirty_files = run_git(root, &["status", "--porcelain"])
+        .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
+        .unwrap_or(0);
+    Ok(BackupStatus {
+        initialized: true,
+        remote_url,
+        dirty_files,
+    })
+}
 
 fn run_git(cwd: &Path, args: &[&str]) -> Result<String> {
     let out = Command::new("git").current_dir(cwd).args(args).output()?;

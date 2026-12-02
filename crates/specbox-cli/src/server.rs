@@ -12,9 +12,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use specbox_core::{
-    doctor, import_from_targets, inspect_agents, install_skill_from_git, list_secret_keys,
-    list_snapshots, preview_sync_diffs, probe_mcp, remove_secret, rollback_snapshot, set_secret,
-    sync_all, CustomTarget, McpConfigFormat, McpServer, MemoryScope, Profile, Store, TargetId,
+    backup_init, backup_pull, backup_push, backup_status, doctor, import_from_targets,
+    inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, preview_sync_diffs,
+    probe_mcp, remove_secret, rollback_snapshot, set_secret, sync_all, CustomTarget,
+    McpConfigFormat, McpServer, MemoryScope, Profile, Store, TargetId,
 };
 
 static FRONTEND_DIST: Dir = include_dir!("$CARGO_MANIFEST_DIR/../specbox-app/frontend/dist");
@@ -98,6 +99,10 @@ pub async fn run_server(root: Option<PathBuf>, port: u16) -> anyhow::Result<()> 
         .route("/api/read_file_preview", post(api_read_file_preview))
         .route("/api/open_path_in_os", post(api_open_path_in_os))
         .route("/api/launch_agent", post(api_launch_agent))
+        .route("/api/get_backup_status", post(api_get_backup_status))
+        .route("/api/backup_init", post(api_backup_init_route))
+        .route("/api/backup_push", post(api_backup_push_route))
+        .route("/api/backup_pull", post(api_backup_pull_route))
         .route("/", get(serve_index))
         .route("/{*path}", get(serve_static))
         .with_state(state);
@@ -526,4 +531,25 @@ async fn api_launch_agent(Json(r): Json<SlugReq>) -> Result<Json<()>, (StatusCod
     };
     std::process::Command::new(bin).spawn().map_err(err500)?;
     Ok(Json(()))
+}
+
+async fn api_get_backup_status(State(s): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    Ok(Json(serde_json::to_value(backup_status(&s.open_store()?).map_err(err500)?).map_err(err500)?))
+}
+
+#[derive(Deserialize)]
+struct RemoteReq { remote: String }
+async fn api_backup_init_route(State(s): State<Arc<AppState>>, Json(r): Json<RemoteReq>) -> Result<Json<()>, (StatusCode, String)> {
+    backup_init(&s.open_store()?, &r.remote).map_err(err500)?;
+    Ok(Json(()))
+}
+
+#[derive(Deserialize)]
+struct MsgReq { message: Option<String> }
+async fn api_backup_push_route(State(s): State<Arc<AppState>>, Json(r): Json<MsgReq>) -> Result<Json<String>, (StatusCode, String)> {
+    Ok(Json(backup_push(&s.open_store()?, r.message.as_deref()).map_err(err500)?))
+}
+
+async fn api_backup_pull_route(State(s): State<Arc<AppState>>) -> Result<Json<String>, (StatusCode, String)> {
+    Ok(Json(backup_pull(&s.open_store()?).map_err(err500)?))
 }

@@ -6,7 +6,15 @@ export type TargetId =
   | "opencode"
   | "codex"
   | "windsurf"
-  | "gemini-cli";
+  | "gemini-cli"
+  | "vscode"
+  | "cline";
+
+export interface BackupStatus {
+  initialized: boolean;
+  remote_url?: string | null;
+  dirty_files: number;
+}
 
 export interface StatusDto {
   initialized: boolean;

@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use specbox_core::{
-    doctor, import_from_targets, inspect_agents, install_skill_from_git, list_secret_keys,
-    list_snapshots, preview_sync_diffs, probe_mcp, remove_secret, rollback_snapshot, set_secret,
-    sync_all, AgentStatus, CustomTarget, FileDiff, McpConfigFormat, McpServer, MemoryEntry,
-    MemoryScope, ProbeResult, Profile, RuleEntry, SkillEntry, SnapshotInfo, Store, TargetId,
+    backup_init, backup_pull, backup_push, backup_status, doctor, import_from_targets,
+    inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, preview_sync_diffs,
+    probe_mcp, remove_secret, rollback_snapshot, set_secret, sync_all, AgentStatus, BackupStatus,
+    CustomTarget, FileDiff, McpConfigFormat, McpServer, MemoryEntry, MemoryScope, ProbeResult,
+    Profile, RuleEntry, SkillEntry, SnapshotInfo, Store, TargetId,
 };
 
 #[derive(Serialize)]
@@ -538,6 +539,26 @@ fn launch_agent(slug: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn get_backup_status() -> Result<BackupStatus, String> {
+    backup_status(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn api_backup_init(remote: String) -> Result<(), String> {
+    backup_init(&open_store()?, &remote).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn api_backup_push(message: Option<String>) -> Result<String, String> {
+    backup_push(&open_store()?, message.as_deref()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn api_backup_pull() -> Result<String, String> {
+    backup_pull(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn list_secrets() -> Result<Vec<String>, String> {
     list_secret_keys(&open_store()?).map_err(|e| e.to_string())
 }
@@ -636,6 +657,10 @@ fn main() {
             read_file_preview,
             open_path_in_os,
             launch_agent,
+            get_backup_status,
+            api_backup_init,
+            api_backup_push,
+            api_backup_pull,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpecBox desktop app");

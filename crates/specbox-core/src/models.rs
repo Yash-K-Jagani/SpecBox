@@ -19,6 +19,8 @@ pub enum TargetId {
     Codex,
     Windsurf,
     GeminiCli,
+    VsCode,
+    Cline,
 }
 
 impl TargetId {
@@ -33,6 +35,8 @@ impl TargetId {
             TargetId::Codex,
             TargetId::Windsurf,
             TargetId::GeminiCli,
+            TargetId::VsCode,
+            TargetId::Cline,
         ]
     }
 
@@ -47,6 +51,8 @@ impl TargetId {
             TargetId::Codex => "codex",
             TargetId::Windsurf => "windsurf",
             TargetId::GeminiCli => "gemini-cli",
+            TargetId::VsCode => "vscode",
+            TargetId::Cline => "cline",
         }
     }
 
@@ -61,6 +67,8 @@ impl TargetId {
             TargetId::Codex => "Codex",
             TargetId::Windsurf => "Windsurf",
             TargetId::GeminiCli => "Gemini CLI",
+            TargetId::VsCode => "VS Code",
+            TargetId::Cline => "Cline",
         }
     }
 }
@@ -84,8 +92,10 @@ impl FromStr for TargetId {
             "codex" => Ok(TargetId::Codex),
             "windsurf" => Ok(TargetId::Windsurf),
             "gemini" | "gemini-cli" | "geminicli" => Ok(TargetId::GeminiCli),
+            "vscode" | "vs-code" | "code" => Ok(TargetId::VsCode),
+            "cline" => Ok(TargetId::Cline),
             other => Err(SpecBoxError::InvalidConfig(format!(
-                "unknown target '{other}'. Valid targets: antigravity, claude-code, claude-desktop, cursor, opencode, codex, windsurf, gemini-cli"
+                "unknown target '{other}'. Valid targets: antigravity, claude-code, claude-desktop, cursor, opencode, codex, windsurf, gemini-cli, vscode, cline"
             ))),
         }
     }
@@ -113,6 +123,8 @@ pub enum McpConfigFormat {
     OpenCodeJson,
     /// Codex TOML file with `[mcp_servers.<name>]`
     CodexToml,
+    /// VS Code JSON file with top-level `"servers"`
+    VsCodeJson,
 }
 
 /// User-defined custom AI agent adapter in `specbox.toml`.

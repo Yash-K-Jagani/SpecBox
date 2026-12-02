@@ -37,6 +37,7 @@ import { MarkdownPreview } from "./components/MarkdownPreview";
 import { McpEditorDrawer } from "./components/McpEditorDrawer";
 import type {
   AgentStatus,
+  BackupStatus,
   DoctorDto,
   FileDiff,
   McpServer,
@@ -111,6 +112,8 @@ export default function App() {
   >({});
   const [secrets, setSecrets] = useState<string[]>([]);
   const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
+  const [backupStatus, setBackupStatus] = useState<BackupStatus | null>(null);
+  const [backupRemote, setBackupRemote] = useState("");
   const [workspaces, setWorkspaces] = useState<string[]>([]);
   const [activeWorkspace, setActiveWorkspace] = useState<string | null>(null);
   const [newWorkspacePath, setNewWorkspacePath] = useState("");
@@ -165,9 +168,9 @@ export default function App() {
   const [ctId, setCtId] = useState("");
   const [ctName, setCtName] = useState("");
   const [ctPath, setCtPath] = useState("");
-  const [ctFormat, setCtFormat] = useState<"standard-json" | "opencode-json" | "codex-toml">(
-    "standard-json"
-  );
+  const [ctFormat, setCtFormat] = useState<
+    "standard-json" | "opencode-json" | "codex-toml" | "vscode-json"
+  >("standard-json");
   const [ctSkills, setCtSkills] = useState("");
   const [ctInstr, setCtInstr] = useState("");
 
@@ -196,7 +199,7 @@ export default function App() {
       const s = await api.getStatus(activeWorkspace);
       setStatus(s);
       if (!s.initialized) return;
-      const [ag, m, sk, ru, me, pr, se, sn, ws] = await Promise.all([
+      const [ag, m, sk, ru, me, pr, se, sn, ws, bk] = await Promise.all([
         api.getAgents(),
         api.listMcps(),
         api.listSkills(),
@@ -206,6 +209,7 @@ export default function App() {
         api.listSecrets(),
         api.listSnapshots(),
         api.listWorkspaces(),
+        api.getBackupStatus(),
       ]);
       setAgents(ag);
       setMcps(m);
@@ -229,6 +233,8 @@ export default function App() {
       setSecrets(se);
       setSnapshots(sn);
       setWorkspaces(ws);
+      setBackupStatus(bk);
+      if (bk.remote_url) setBackupRemote(bk.remote_url);
     } catch (e) {
       notify(String(e));
     }
@@ -643,6 +649,7 @@ export default function App() {
                     <option value="standard-json">Standard JSON (mcpServers)</option>
                     <option value="opencode-json">OpenCode JSON (mcp)</option>
                     <option value="codex-toml">Codex TOML (mcp_servers)</option>
+                    <option value="vscode-json">VS Code JSON (servers)</option>
                   </select>
                   <input
                     value={ctSkills}
@@ -1664,7 +1671,71 @@ export default function App() {
           )}
 
           {tab === "snapshots" && (
-            <div className="space-y-2.5 max-w-4xl">
+            <div className="space-y-4 max-w-4xl">
+              <div className="p-4 rounded-2xl t3-panel space-y-3">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="text-sm font-semibold text-zinc-100">Git-Backed Sync & Backup</div>
+                    <div className="text-xs text-zinc-400">
+                      {backupStatus?.initialized
+                        ? `Remote: ${backupStatus.remote_url || "none"} · ${backupStatus.dirty_files} uncommitted change(s)`
+                        : "Connect a private Git repo to sync ~/.specbox across machines"}
+                    </div>
+                  </div>
+                  {backupStatus?.initialized && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={async () => {
+                          try {
+                            await api.backupPull();
+                            notify("Pulled latest backup from origin", "backup", "ok");
+                            refresh();
+                          } catch (e) {
+                            notify(String(e), "backup", "error");
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium cursor-pointer"
+                      >
+                        Pull
+                      </button>
+                      <button
+                        onClick={async () => {
+                          try {
+                            await api.backupPush(null);
+                            notify("Pushed backup to origin", "backup", "ok");
+                            refresh();
+                          } catch (e) {
+                            notify(String(e), "backup", "error");
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold cursor-pointer"
+                      >
+                        Push Backup
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    value={backupRemote}
+                    onChange={(e) => setBackupRemote(e.target.value)}
+                    placeholder="https://github.com/you/specbox-backup.git"
+                    className="px-3 py-1.5 rounded-lg bg-[#09080d] border border-white/10 text-xs font-mono flex-1"
+                  />
+                  <button
+                    onClick={async () => {
+                      if (!backupRemote.trim()) return;
+                      await api.backupInit(backupRemote.trim());
+                      notify("Configured Git backup remote", "backup", "ok");
+                      refresh();
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium cursor-pointer"
+                  >
+                    {backupStatus?.initialized ? "Update Remote" : "Init Backup"}
+                  </button>
+                </div>
+              </div>
+
               {snapshots.length === 0 ? (
                 <div className="p-10 text-center text-xs text-zinc-500 border border-white/10 rounded-2xl t3-panel">
                   No sync snapshots yet. A snapshot is automatically saved before every Sync.

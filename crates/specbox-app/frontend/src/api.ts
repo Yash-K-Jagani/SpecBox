@@ -1,5 +1,6 @@
 import type {
   AgentStatus,
+  BackupStatus,
   DoctorDto,
   FileDiff,
   McpServer,
@@ -32,7 +33,13 @@ async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promi
     ? "list_snapshots"
     : cmd === "api_rollback_snapshot"
       ? "rollback_snapshot"
-      : cmd;
+      : cmd === "api_backup_init"
+        ? "backup_init"
+        : cmd === "api_backup_push"
+          ? "backup_push"
+          : cmd === "api_backup_pull"
+            ? "backup_pull"
+            : cmd;
   const res = await fetch(`/api/${route}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -55,7 +62,7 @@ export const api = {
     id: string;
     displayName: string;
     mcpConfigPath: string;
-    mcpFormat: "standard-json" | "opencode-json" | "codex-toml";
+    mcpFormat: "standard-json" | "opencode-json" | "codex-toml" | "vscode-json";
     skillsDir: string | null;
     instructionsFile: string | null;
   }) =>
@@ -159,4 +166,12 @@ export const api = {
     invoke<void>("open_path_in_os", { path }),
   launchAgent: (slug: string) =>
     invoke<void>("launch_agent", { slug }),
+  getBackupStatus: () =>
+    invoke<BackupStatus>("get_backup_status"),
+  backupInit: (remote: string) =>
+    invoke<void>("api_backup_init", { remote }),
+  backupPush: (message: string | null = null) =>
+    invoke<string>("api_backup_push", { message }),
+  backupPull: () =>
+    invoke<string>("api_backup_pull"),
 };

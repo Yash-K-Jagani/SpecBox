@@ -155,8 +155,46 @@ fn default_spec(id: TargetId, home: &Path) -> Result<TargetSpec> {
             skills_dir: Some(home.join(".gemini").join("skills")),
             instructions_file: Some(home.join(".gemini").join("GEMINI.md")),
         },
+        TargetId::VsCode => TargetSpec {
+            slug,
+            display_name,
+            mcp_config_path: vscode_user_dir(home).join("mcp.json"),
+            mcp_format: McpConfigFormat::VsCodeJson,
+            skills_dir: None,
+            instructions_file: None,
+        },
+        TargetId::Cline => TargetSpec {
+            slug,
+            display_name,
+            mcp_config_path: vscode_user_dir(home)
+                .join("globalStorage")
+                .join("saoudrizwan.claude-dev")
+                .join("settings")
+                .join("cline_mcp_settings.json"),
+            mcp_format: McpConfigFormat::StandardJson,
+            skills_dir: None,
+            instructions_file: None,
+        },
     };
     Ok(spec)
+}
+
+fn vscode_user_dir(home: &Path) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(appdata) = std::env::var("APPDATA") {
+            return PathBuf::from(appdata).join("Code").join("User");
+        }
+        home.join("AppData").join("Roaming").join("Code").join("User")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        home.join("Library").join("Application Support").join("Code").join("User")
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        home.join(".config").join("Code").join("User")
+    }
 }
 
 fn claude_desktop_dir(home: &Path) -> PathBuf {
@@ -224,6 +262,18 @@ pub fn read_target_mcps(spec: &TargetSpec) -> Result<BTreeMap<String, McpServer>
             }
             Ok(out)
         }
+        McpConfigFormat::VsCodeJson => {
+            let root: Value = serde_json::from_str(&raw)?;
+            let mut out = BTreeMap::new();
+            if let Some(servers) = root.get("servers").and_then(|v| v.as_object()) {
+                for (name, val) in servers {
+                    if let Some(srv) = parse_standard_json_mcp(val) {
+                        out.insert(name.clone(), srv);
+                    }
+                }
+            }
+            Ok(out)
+        }
     }
 }
 
@@ -248,6 +298,9 @@ pub fn preview_target_mcps(
         }
         McpConfigFormat::CodexToml => {
             merge_codex_toml_mcps(&existing_raw, desired, previously_managed)?
+        }
+        McpConfigFormat::VsCodeJson => {
+            merge_json_mcps(&existing_raw, "servers", desired, previously_managed, to_vscode_json_mcp)?
         }
     };
 
@@ -431,6 +484,18 @@ fn to_standard_json_mcp(srv: &McpServer) -> Value {
             obj.insert("env".into(), string_map_to_json(&srv.env));
         }
     }
+    Value::Object(obj)
+}
+
+fn to_vscode_json_mcp(srv: &McpServer) -> Value {
+    let mut obj = match to_standard_json_mcp(srv) {
+        Value::Object(m) => m,
+        _ => Map::new(),
+    };
+    obj.insert(
+        "type".into(),
+        Value::String(if srv.url.is_some() { "http" } else { "stdio" }.into()),
+    );
     Value::Object(obj)
 }
 

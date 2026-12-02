@@ -1,5 +1,5 @@
 use serde::Serialize;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -154,10 +154,10 @@ pub fn probe_mcp(name: &str, raw_server: &McpServer) -> ProbeResult {
 }
 
 fn probe_http(name: &str, url: &str, start: Instant) -> ProbeResult {
-    let (scheme_port, rest) = if let Some(r) = url.strip_prefix("https://") {
-        (443u16, r)
+    let (is_https, scheme_port, rest) = if let Some(r) = url.strip_prefix("https://") {
+        (true, 443u16, r)
     } else if let Some(r) = url.strip_prefix("http://") {
-        (80u16, r)
+        (false, 80u16, r)
     } else {
         return ProbeResult {
             name: name.to_string(),
@@ -168,7 +168,10 @@ fn probe_http(name: &str, url: &str, start: Instant) -> ProbeResult {
         };
     };
 
-    let host_port = rest.split('/').next().unwrap_or("");
+    let (host_port, path_part) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, "/"),
+    };
     let addr_str = if host_port.contains(':') {
         host_port.to_string()
     } else {
@@ -196,13 +199,61 @@ fn probe_http(name: &str, url: &str, start: Instant) -> ProbeResult {
     };
 
     match TcpStream::connect_timeout(&addr, Duration::from_secs(3)) {
-        Ok(_) => ProbeResult {
-            name: name.to_string(),
-            ok: true,
-            latency_ms: start.elapsed().as_millis() as u64,
-            detail: format!("endpoint {addr_str} reachable"),
-            tools: Vec::new(),
-        },
+        Ok(mut stream) => {
+            if is_https {
+                return ProbeResult {
+                    name: name.to_string(),
+                    ok: true,
+                    latency_ms: start.elapsed().as_millis() as u64,
+                    detail: format!("HTTPS endpoint {addr_str} reachable"),
+                    tools: Vec::new(),
+                };
+            }
+
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+            let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{}}";
+            let req = format!(
+                "POST {path_part} HTTP/1.1\r\nHost: {host_port}\r\nContent-Type: application/json\r\nAccept: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let mut tools = Vec::new();
+            let mut detail = format!("HTTP endpoint {addr_str} reachable");
+            if stream.write_all(req.as_bytes()).is_ok() {
+                let mut raw_resp = String::new();
+                if stream.read_to_string(&mut raw_resp).is_ok() {
+                    if let Some((_, json_part)) = raw_resp.split_once("\r\n\r\n") {
+                        if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_part.trim()) {
+                            if let Some(arr) = val
+                                .get("result")
+                                .and_then(|r| r.get("tools"))
+                                .and_then(|t| t.as_array())
+                            {
+                                for t in arr {
+                                    if let Some(t_name) = t.get("name").and_then(|v| v.as_str()) {
+                                        tools.push(McpToolInfo {
+                                            name: t_name.to_string(),
+                                            description: t
+                                                .get("description")
+                                                .and_then(|v| v.as_str())
+                                                .map(str::to_string),
+                                        });
+                                    }
+                                }
+                                detail = format!("HTTP MCP OK ({} tools discovered)", tools.len());
+                            }
+                        }
+                    }
+                }
+            }
+
+            ProbeResult {
+                name: name.to_string(),
+                ok: true,
+                latency_ms: start.elapsed().as_millis() as u64,
+                detail,
+                tools,
+            }
+        }
         Err(e) => ProbeResult {
             name: name.to_string(),
             ok: false,

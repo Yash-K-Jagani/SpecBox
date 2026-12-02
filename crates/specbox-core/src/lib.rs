@@ -7,7 +7,7 @@ pub mod secrets;
 pub mod store;
 pub mod sync;
 
-pub use backup::{backup_init, backup_pull, backup_push, install_skill_from_git};
+pub use backup::{backup_init, backup_pull, backup_push, backup_status, install_skill_from_git, BackupStatus};
 pub use error::{Result, SpecBoxError};
 pub use models::{
     CustomTarget, GlobalConfig, McpConfigFormat, McpRegistry, McpServer, MemoryEntry, MemoryScope,
