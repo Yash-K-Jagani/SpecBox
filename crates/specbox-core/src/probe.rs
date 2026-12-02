@@ -44,6 +44,17 @@ pub fn save_tools_cache_entry(store: &Store, result: &ProbeResult) -> Result<()>
     Ok(())
 }
 
+/// Probes multiple MCP servers concurrently using scoped threads.
+pub fn probe_all_mcps(servers: &[(String, McpServer)]) -> Vec<ProbeResult> {
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = servers
+            .iter()
+            .map(|(name, srv)| scope.spawn(move || probe_mcp(name, srv)))
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    })
+}
+
 /// Probes an MCP server by sending a JSON-RPC `initialize` request + `tools/list` (stdio)
 /// or checking TCP reachability (HTTP/SSE).
 pub fn probe_mcp(name: &str, raw_server: &McpServer) -> ProbeResult {

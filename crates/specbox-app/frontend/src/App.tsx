@@ -635,8 +635,8 @@ export default function App() {
               <Terminal className="w-3.5 h-3.5" />
             </button>
           </div>
-          <span className="text-[11px] font-mono text-zinc-500">
-            {pendingChanges === 0 ? "Synced" : `${pendingChanges} pending`}
+            <span className="text-[11px] font-mono text-zinc-500">
+            v0.2.0 · {pendingChanges === 0 ? "Synced" : `${pendingChanges} pending`}
           </span>
         </div>
       </aside>

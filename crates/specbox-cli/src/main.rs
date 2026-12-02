@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use specbox_core::{
     backup_init, backup_pull, backup_push, build_full_context, detect_environments,
     detect_workspace_sdks, doctor, import_from_targets, install_skill_from_git, list_secret_keys,
-    list_snapshots, load_environments, load_sdks, probe_mcp, remove_sandbox, remove_sdk,
+    list_snapshots, load_environments, load_sdks, probe_all_mcps, remove_sandbox, remove_sdk,
     remove_secret, rollback_snapshot, serve_mcp_stdio, set_secret, sync_all, upsert_sandbox,
     upsert_sdk, EnvKind, McpServer, MemoryScope, Profile, SandboxEnv, SdkEntry, SdkLanguage,
     Store, TargetId,
@@ -547,8 +547,7 @@ fn main() -> Result<()> {
                     if targets.is_empty() {
                         println!("No MCP servers to check.");
                     } else {
-                        for (n, srv) in targets {
-                            let res = probe_mcp(&n, &srv);
+                        for res in probe_all_mcps(&targets) {
                             let badge = if res.ok {
                                 "✓".green().bold()
                             } else {

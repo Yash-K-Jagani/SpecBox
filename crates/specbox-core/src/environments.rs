@@ -110,30 +110,38 @@ pub fn detect_environments() -> EnvDiscoveryReport {
         ("wsl", &["--version"][..]),
     ];
 
-    let mut runtimes = Vec::new();
-    for (bin, args) in checks {
-        let out = Command::new(bin).args(args).output();
-        match out {
-            Ok(o) if o.status.success() => {
-                let ver = String::from_utf8_lossy(&o.stdout)
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                runtimes.push(DetectedRuntime {
-                    name: bin.to_string(),
-                    available: true,
-                    version: if ver.is_empty() { None } else { Some(ver) },
-                });
-            }
-            _ => runtimes.push(DetectedRuntime {
-                name: bin.to_string(),
-                available: false,
-                version: None,
-            }),
-        }
-    }
+    let mut runtimes: Vec<DetectedRuntime> = std::thread::scope(|scope| {
+        let handles: Vec<_> = checks
+            .iter()
+            .map(|&(bin, args)| {
+                scope.spawn(move || {
+                    let out = Command::new(bin).args(args).output();
+                    match out {
+                        Ok(o) if o.status.success() => {
+                            let ver = String::from_utf8_lossy(&o.stdout)
+                                .lines()
+                                .next()
+                                .unwrap_or("")
+                                .trim()
+                                .to_string();
+                            DetectedRuntime {
+                                name: bin.to_string(),
+                                available: true,
+                                version: if ver.is_empty() { None } else { Some(ver) },
+                            }
+                        }
+                        _ => DetectedRuntime {
+                            name: bin.to_string(),
+                            available: false,
+                            version: None,
+                        },
+                    }
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    runtimes.sort_by(|a, b| a.name.cmp(&b.name));
 
     let mut discovered_sandboxes = Vec::new();
 

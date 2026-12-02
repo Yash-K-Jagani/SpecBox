@@ -573,7 +573,24 @@ fn create_snapshot(
         snap_dir.join("manifest.json"),
         serde_json::to_string_pretty(&manifest)?,
     )?;
+    let _ = prune_snapshots(store, 20);
     Ok(id)
+}
+
+/// Keeps at most `keep` newest snapshots on disk.
+pub fn prune_snapshots(store: &Store, keep: usize) -> Result<usize> {
+    let snaps = list_snapshots(store)?;
+    if snaps.len() <= keep {
+        return Ok(0);
+    }
+    let mut removed = 0;
+    for old in snaps.into_iter().skip(keep) {
+        let dir = store.root().join("snapshots").join(old.id);
+        if dir.is_dir() && fs::remove_dir_all(dir).is_ok() {
+            removed += 1;
+        }
+    }
+    Ok(removed)
 }
 
 /// Lists all saved sync snapshots in newest-first order.
@@ -659,10 +676,6 @@ fn render_instructions_block_parts(
     }
 
     sections.join("\n")
-}
-
-fn render_instructions_block(bundle: &ResolvedBundle) -> String {
-    render_instructions_block_parts(&bundle.rules, &bundle.memories)
 }
 
 fn sync_skills_dir(
