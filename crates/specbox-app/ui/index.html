@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SpecBox</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>SpecBox</span>
+      </div>
+      <nav class="nav">
+        <button class="nav-item active" data-tab="overview">Overview</button>
+        <button class="nav-item" data-tab="mcps">MCP Servers</button>
+        <button class="nav-item" data-tab="skills">Skills</button>
+        <button class="nav-item" data-tab="rules">Rules</button>
+        <button class="nav-item" data-tab="memory">Memory</button>
+        <button class="nav-item" data-tab="profiles">Profiles</button>
+        <button class="nav-item" data-tab="targets">Targets</button>
+        <button class="nav-item" data-tab="doctor">Doctor</button>
+      </nav>
+      <div class="sidebar-footer">
+        <button id="btn-import" class="btn secondary full">Import Existing</button>
+        <button id="btn-sync" class="btn primary full">Sync All Targets</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div>
+          <h1 id="page-title">Overview</h1>
+          <p id="page-subtitle" class="muted">Unified control plane for AI MCPs, skills, configs, and memory</p>
+        </div>
+        <div class="topbar-actions">
+          <span id="profile-pill" class="pill">profile: default</span>
+          <button id="btn-dry-run" class="btn secondary">Dry Run</button>
+        </div>
+      </header>
+
+      <div id="toast" class="toast hidden"></div>
+      <section id="content" class="content"></section>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

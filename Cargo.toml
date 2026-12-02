@@ -2,6 +2,7 @@
 members = [
     "crates/specbox-core",
     "crates/specbox-cli",
+    "crates/specbox-app",
 ]
 resolver = "2"
 

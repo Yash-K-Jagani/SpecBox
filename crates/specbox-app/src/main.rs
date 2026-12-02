@@ -1,0 +1,343 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use specbox_core::{
+    doctor, import_from_targets, sync_all, McpServer, MemoryEntry, MemoryScope, Profile,
+    RuleEntry, SkillEntry, Store, TargetId,
+};
+
+#[derive(Serialize)]
+struct StatusDto {
+    initialized: bool,
+    store_path: String,
+    active_profile: String,
+    targets: Vec<TargetId>,
+    mcp_count: usize,
+    skill_count: usize,
+    rule_count: usize,
+    memory_count: usize,
+    last_sync: Option<String>,
+}
+
+#[derive(Serialize)]
+struct TargetInfoDto {
+    id: TargetId,
+    slug: String,
+    display_name: String,
+    enabled: bool,
+}
+
+#[derive(Serialize)]
+struct SyncTargetDto {
+    target: String,
+    mcp_changed: bool,
+    mcp_count: usize,
+    skills_synced: usize,
+    skills_removed: usize,
+    instructions_changed: bool,
+}
+
+#[derive(Serialize)]
+struct SyncReportDto {
+    profile_name: String,
+    dry_run: bool,
+    targets: Vec<SyncTargetDto>,
+}
+
+#[derive(Serialize)]
+struct DoctorDto {
+    category: String,
+    name: String,
+    ok: bool,
+    detail: String,
+}
+
+#[derive(Serialize)]
+struct ImportDto {
+    imported_mcps: usize,
+    imported_skills: usize,
+    skipped_existing: usize,
+}
+
+fn home_dir() -> Result<PathBuf, String> {
+    let root = Store::default_root().map_err(|e| e.to_string())?;
+    root.parent()
+        .map(|p| p.to_path_buf())
+        .ok_or_else(|| "Could not resolve home directory".to_string())
+}
+
+fn open_store() -> Result<Store, String> {
+    Store::open_default().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn init_store() -> Result<StatusDto, String> {
+    let root = Store::default_root().map_err(|e| e.to_string())?;
+    Store::init(root).map_err(|e| e.to_string())?;
+    get_status()
+}
+
+#[tauri::command]
+fn get_status() -> Result<StatusDto, String> {
+    let root = Store::default_root().map_err(|e| e.to_string())?;
+    let Ok(store) = Store::open(root.clone()) else {
+        return Ok(StatusDto {
+            initialized: false,
+            store_path: root.display().to_string(),
+            active_profile: "default".into(),
+            targets: vec![],
+            mcp_count: 0,
+            skill_count: 0,
+            rule_count: 0,
+            memory_count: 0,
+            last_sync: None,
+        });
+    };
+
+    let cfg = store.load_config().map_err(|e| e.to_string())?;
+    let bundle = store.resolve_bundle(None).map_err(|e| e.to_string())?;
+    let state = store.load_state().map_err(|e| e.to_string())?;
+
+    Ok(StatusDto {
+        initialized: true,
+        store_path: store.root().display().to_string(),
+        active_profile: bundle.profile_name,
+        targets: cfg.targets,
+        mcp_count: bundle.mcps.len(),
+        skill_count: bundle.skills.len(),
+        rule_count: bundle.rules.len(),
+        memory_count: bundle.memories.len(),
+        last_sync: state.last_sync.map(|t| t.to_rfc3339()),
+    })
+}
+
+#[tauri::command]
+fn list_mcps() -> Result<BTreeMap<String, McpServer>, String> {
+    let store = open_store()?;
+    store
+        .load_mcps()
+        .map(|r| r.servers)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_mcp(
+    name: String,
+    command: Option<String>,
+    args: Vec<String>,
+    url: Option<String>,
+    description: Option<String>,
+) -> Result<(), String> {
+    let store = open_store()?;
+    let srv = McpServer {
+        enabled: true,
+        description,
+        command: command.filter(|s| !s.trim().is_empty()),
+        args,
+        env: BTreeMap::new(),
+        url: url.filter(|s| !s.trim().is_empty()),
+        headers: BTreeMap::new(),
+        targets: None,
+    };
+    store.upsert_mcp(&name, srv).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_mcp_enabled(name: String, enabled: bool) -> Result<(), String> {
+    open_store()?
+        .set_mcp_enabled(&name, enabled)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_mcp(name: String) -> Result<(), String> {
+    open_store()?.remove_mcp(&name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_skills() -> Result<Vec<SkillEntry>, String> {
+    open_store()?.list_skills().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_skill_enabled(name: String, enabled: bool) -> Result<(), String> {
+    open_store()?
+        .set_skill_enabled(&name, enabled)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_skill(name: String, description: Option<String>) -> Result<(), String> {
+    open_store()?
+        .create_skill_template(&name, description.as_deref())
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_rules() -> Result<Vec<RuleEntry>, String> {
+    open_store()?.list_rules().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn upsert_rule(name: String, content: String) -> Result<(), String> {
+    open_store()?
+        .upsert_rule(&name, &content)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_memories() -> Result<Vec<MemoryEntry>, String> {
+    open_store()?
+        .load_memories()
+        .map(|m| m.entries)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_memory(title: String, content: String, tags: Vec<String>) -> Result<MemoryEntry, String> {
+    open_store()?
+        .add_memory(title, content, MemoryScope::Global, None, tags)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_memory(id: String) -> Result<(), String> {
+    open_store()?.remove_memory(&id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_profiles() -> Result<Vec<Profile>, String> {
+    open_store()?.list_profiles().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_active_profile(name: String) -> Result<(), String> {
+    open_store()?
+        .set_active_profile(&name)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_profile(name: String, description: Option<String>) -> Result<(), String> {
+    open_store()?
+        .save_profile(&Profile {
+            name,
+            description,
+            ..Default::default()
+        })
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_targets() -> Result<Vec<TargetInfoDto>, String> {
+    let cfg = open_store()?.load_config().map_err(|e| e.to_string())?;
+    Ok(TargetId::all()
+        .iter()
+        .map(|&id| TargetInfoDto {
+            id,
+            slug: id.as_str().to_string(),
+            display_name: id.display_name().to_string(),
+            enabled: cfg.targets.contains(&id),
+        })
+        .collect())
+}
+
+#[tauri::command]
+fn set_target_enabled(target: TargetId, enabled: bool) -> Result<(), String> {
+    let store = open_store()?;
+    let mut cfg = store.load_config().map_err(|e| e.to_string())?;
+    if enabled {
+        if !cfg.targets.contains(&target) {
+            cfg.targets.push(target);
+        }
+    } else {
+        cfg.targets.retain(|t| *t != target);
+    }
+    store.save_config(&cfg).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn sync_now(dry_run: bool) -> Result<SyncReportDto, String> {
+    let store = open_store()?;
+    let home = home_dir()?;
+    let report = sync_all(&store, &home, None, dry_run, None).map_err(|e| e.to_string())?;
+    Ok(SyncReportDto {
+        profile_name: report.profile_name,
+        dry_run: report.dry_run,
+        targets: report
+            .targets
+            .into_iter()
+            .map(|t| SyncTargetDto {
+                target: t.target.display_name().to_string(),
+                mcp_changed: t.mcp_changed,
+                mcp_count: t.mcp_count,
+                skills_synced: t.skills_synced,
+                skills_removed: t.skills_removed,
+                instructions_changed: t.instructions_changed,
+            })
+            .collect(),
+    })
+}
+
+#[tauri::command]
+fn import_targets() -> Result<ImportDto, String> {
+    let store = open_store()?;
+    let home = home_dir()?;
+    let report = import_from_targets(&store, &home).map_err(|e| e.to_string())?;
+    Ok(ImportDto {
+        imported_mcps: report.imported_mcps.len(),
+        imported_skills: report.imported_skills.len(),
+        skipped_existing: report.skipped_existing,
+    })
+}
+
+#[tauri::command]
+fn run_doctor() -> Result<Vec<DoctorDto>, String> {
+    let store = open_store()?;
+    let home = home_dir()?;
+    let checks = doctor(&store, &home).map_err(|e| e.to_string())?;
+    Ok(checks
+        .into_iter()
+        .map(|c| DoctorDto {
+            category: c.category,
+            name: c.name,
+            ok: c.ok,
+            detail: c.detail,
+        })
+        .collect())
+}
+
+fn main() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![
+            init_store,
+            get_status,
+            list_mcps,
+            upsert_mcp,
+            set_mcp_enabled,
+            remove_mcp,
+            list_skills,
+            set_skill_enabled,
+            create_skill,
+            list_rules,
+            upsert_rule,
+            list_memories,
+            add_memory,
+            remove_memory,
+            list_profiles,
+            set_active_profile,
+            create_profile,
+            list_targets,
+            set_target_enabled,
+            sync_now,
+            import_targets,
+            run_doctor,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running SpecBox desktop app");
+}
