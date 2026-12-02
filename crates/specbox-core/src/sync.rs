@@ -4,7 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use crate::adapters::{
-    read_target_mcps, write_managed_markdown_block, write_target_mcps, TargetSpec,
+    preview_managed_markdown_block, preview_target_mcps, read_target_mcps,
+    write_managed_markdown_block, write_target_mcps, TargetSpec,
 };
 use crate::error::Result;
 use crate::models::{
@@ -35,6 +36,30 @@ pub struct ImportReport {
     pub imported_mcps: Vec<(String, TargetId)>,
     pub imported_skills: Vec<(String, TargetId)>,
     pub skipped_existing: usize,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct FileDiff {
+    pub target: String,
+    pub kind: String,
+    pub path: String,
+    pub before: String,
+    pub after: String,
+    pub changed: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AgentStatus {
+    pub id: TargetId,
+    pub slug: String,
+    pub display_name: String,
+    pub enabled: bool,
+    pub detected: bool,
+    pub cli_installed: Option<bool>,
+    pub mcp_config_path: String,
+    pub skills_dir: Option<String>,
+    pub instructions_file: Option<String>,
+    pub current_mcp_count: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -276,6 +301,98 @@ pub fn doctor(store: &Store, home_dir: &Path) -> Result<Vec<DoctorCheck>> {
     }
 
     Ok(checks)
+}
+
+/// Inspects all supported AI agent tools, their detection status, CLI presence, and config paths.
+pub fn inspect_agents(store: &Store, home_dir: &Path) -> Result<Vec<AgentStatus>> {
+    let cfg = store.load_config()?;
+    let mut out = Vec::new();
+
+    for &id in TargetId::all() {
+        let spec = TargetSpec::resolve(id, home_dir, &cfg)?;
+        let current_mcp_count = read_target_mcps(&spec).map(|m| m.len()).unwrap_or(0);
+        let cli_bin = match id {
+            TargetId::ClaudeCode => Some("claude"),
+            TargetId::OpenCode => Some("opencode"),
+            TargetId::Codex => Some("codex"),
+            TargetId::GeminiCli => Some("gemini"),
+            TargetId::Cursor => Some("cursor"),
+            _ => None,
+        };
+        let cli_installed = cli_bin.map(command_exists);
+
+        out.push(AgentStatus {
+            id,
+            slug: id.as_str().to_string(),
+            display_name: id.display_name().to_string(),
+            enabled: cfg.targets.contains(&id),
+            detected: spec.is_detected(),
+            cli_installed,
+            mcp_config_path: spec.mcp_config_path.display().to_string(),
+            skills_dir: spec.skills_dir.map(|p| p.display().to_string()),
+            instructions_file: spec.instructions_file.map(|p| p.display().to_string()),
+            current_mcp_count,
+        });
+    }
+
+    Ok(out)
+}
+
+/// Computes before/after file diffs for all enabled targets without modifying disk.
+pub fn preview_sync_diffs(
+    store: &Store,
+    home_dir: &Path,
+    project_dir: Option<&Path>,
+) -> Result<Vec<FileDiff>> {
+    let cfg = store.load_config()?;
+    let state = store.load_state()?;
+    let bundle = store.resolve_bundle(project_dir)?;
+    let markdown_block = render_instructions_block(&bundle);
+    let mut diffs = Vec::new();
+
+    for &target_id in &cfg.targets {
+        let spec = TargetSpec::resolve(target_id, home_dir, &cfg)?;
+        let desired_mcps: BTreeMap<String, McpServer> = bundle
+            .mcps
+            .iter()
+            .filter(|(_, srv)| {
+                srv.targets
+                    .as_ref()
+                    .map_or(true, |list| list.contains(&target_id))
+            })
+            .map(|(k, v)| (k.clone(), resolve_mcp_secrets(v)))
+            .collect();
+
+        let prev_mcps = state
+            .managed_mcps
+            .get(&target_id)
+            .cloned()
+            .unwrap_or_default();
+        let (before, after, changed) = preview_target_mcps(&spec, &desired_mcps, &prev_mcps)?;
+        diffs.push(FileDiff {
+            target: target_id.display_name().to_string(),
+            kind: "MCP Config".to_string(),
+            path: spec.mcp_config_path.display().to_string(),
+            before,
+            after,
+            changed,
+        });
+
+        if let Some(instr_path) = &spec.instructions_file {
+            let (before, after, changed) =
+                preview_managed_markdown_block(instr_path, &markdown_block)?;
+            diffs.push(FileDiff {
+                target: target_id.display_name().to_string(),
+                kind: "Rules & Memory".to_string(),
+                path: instr_path.display().to_string(),
+                before,
+                after,
+                changed,
+            });
+        }
+    }
+
+    Ok(diffs)
 }
 
 fn render_instructions_block(bundle: &ResolvedBundle) -> String {

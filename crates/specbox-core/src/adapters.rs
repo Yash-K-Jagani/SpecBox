@@ -216,14 +216,12 @@ pub fn read_target_mcps(spec: &TargetSpec) -> Result<BTreeMap<String, McpServer>
     }
 }
 
-/// Merges `desired` MCPs into `spec.mcp_config_path`, removing any `previously_managed` keys
-/// that are no longer in `desired`, while preserving all unmanaged user entries.
-pub fn write_target_mcps(
+/// Computes `(before, after, changed)` for `spec.mcp_config_path` without writing to disk.
+pub fn preview_target_mcps(
     spec: &TargetSpec,
     desired: &BTreeMap<String, McpServer>,
     previously_managed: &[String],
-    dry_run: bool,
-) -> Result<bool> {
+) -> Result<(String, String, bool)> {
     let existing_raw = if spec.mcp_config_path.exists() {
         fs::read_to_string(&spec.mcp_config_path)?
     } else {
@@ -242,7 +240,20 @@ pub fn write_target_mcps(
         }
     };
 
-    if updated_raw == existing_raw {
+    let changed = updated_raw != existing_raw;
+    Ok((existing_raw, updated_raw, changed))
+}
+
+/// Merges `desired` MCPs into `spec.mcp_config_path`, removing any `previously_managed` keys
+/// that are no longer in `desired`, while preserving all unmanaged user entries.
+pub fn write_target_mcps(
+    spec: &TargetSpec,
+    desired: &BTreeMap<String, McpServer>,
+    previously_managed: &[String],
+    dry_run: bool,
+) -> Result<bool> {
+    let (_before, updated_raw, changed) = preview_target_mcps(spec, desired, previously_managed)?;
+    if !changed {
         return Ok(false);
     }
 
@@ -255,8 +266,8 @@ pub fn write_target_mcps(
     Ok(true)
 }
 
-/// Updates the managed `<!-- specbox:start --> ... <!-- specbox:end -->` block in `path`.
-pub fn write_managed_markdown_block(path: &Path, block_body: &str, dry_run: bool) -> Result<bool> {
+/// Computes `(before, after, changed)` for a managed markdown block without writing to disk.
+pub fn preview_managed_markdown_block(path: &Path, block_body: &str) -> Result<(String, String, bool)> {
     let existing = if path.exists() {
         fs::read_to_string(path)?
     } else {
@@ -270,7 +281,14 @@ pub fn write_managed_markdown_block(path: &Path, block_body: &str, dry_run: bool
     };
 
     let updated = replace_or_append_block(&existing, &new_block);
-    if updated == existing {
+    let changed = updated != existing;
+    Ok((existing, updated, changed))
+}
+
+/// Updates the managed `<!-- specbox:start --> ... <!-- specbox:end -->` block in `path`.
+pub fn write_managed_markdown_block(path: &Path, block_body: &str, dry_run: bool) -> Result<bool> {
+    let (_before, updated, changed) = preview_managed_markdown_block(path, block_body)?;
+    if !changed {
         return Ok(false);
     }
 

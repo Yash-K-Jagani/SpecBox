@@ -174,6 +174,16 @@ impl Store {
         self.save_mcps(&reg)
     }
 
+    pub fn set_mcp_targets(&self, name: &str, targets: Option<Vec<crate::models::TargetId>>) -> Result<()> {
+        let mut reg = self.load_mcps()?;
+        let srv = reg
+            .servers
+            .get_mut(name)
+            .ok_or_else(|| SpecBoxError::NotFound(format!("MCP '{name}'")))?;
+        srv.targets = targets;
+        self.save_mcps(&reg)
+    }
+
     // --- Skills ---
 
     pub fn list_skills(&self) -> Result<Vec<SkillEntry>> {
@@ -256,6 +266,23 @@ impl Store {
             return Err(SpecBoxError::NotFound(format!("skill '{name}'")));
         }
         fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    pub fn read_skill_content(&self, name: &str) -> Result<String> {
+        let path = self.skills_dir().join(name).join("SKILL.md");
+        if !path.exists() {
+            return Err(SpecBoxError::NotFound(format!("skill '{name}' SKILL.md")));
+        }
+        Ok(fs::read_to_string(path)?)
+    }
+
+    pub fn write_skill_content(&self, name: &str, content: &str) -> Result<()> {
+        let dir = self.skills_dir().join(name);
+        if !dir.is_dir() {
+            return Err(SpecBoxError::NotFound(format!("skill '{name}'")));
+        }
+        fs::write(dir.join("SKILL.md"), content)?;
         Ok(())
     }
 

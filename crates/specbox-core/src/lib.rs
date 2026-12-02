@@ -13,7 +13,10 @@ pub use models::{
     GlobalConfig, McpRegistry, McpServer, MemoryEntry, MemoryScope, MemoryStore, Profile,
     ProjectConfig, ResolvedBundle, RuleEntry, SkillEntry, SkillSyncMode, SyncState, TargetId,
 };
-pub use probe::{probe_mcp, ProbeResult};
+pub use probe::{probe_mcp, McpToolInfo, ProbeResult};
 pub use secrets::{get_secret, list_secret_keys, remove_secret, set_secret};
 pub use store::Store;
-pub use sync::{doctor, import_from_targets, sync_all, DoctorCheck, ImportReport, SyncReport};
+pub use sync::{
+    doctor, import_from_targets, inspect_agents, preview_sync_diffs, sync_all, AgentStatus,
+    DoctorCheck, FileDiff, ImportReport, SyncReport,
+};

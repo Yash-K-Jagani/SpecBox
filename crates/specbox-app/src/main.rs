@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use specbox_core::{
-    doctor, import_from_targets, list_secret_keys, probe_mcp, remove_secret, set_secret, sync_all,
+    doctor, import_from_targets, inspect_agents, install_skill_from_git, list_secret_keys,
+    preview_sync_diffs, probe_mcp, remove_secret, set_secret, sync_all, AgentStatus, FileDiff,
     McpServer, MemoryEntry, MemoryScope, ProbeResult, Profile, RuleEntry, SkillEntry, Store,
     TargetId,
 };
@@ -169,6 +170,13 @@ fn check_mcp(name: String) -> Result<ProbeResult, String> {
 }
 
 #[tauri::command]
+fn set_mcp_targets(name: String, targets: Option<Vec<TargetId>>) -> Result<(), String> {
+    open_store()?
+        .set_mcp_targets(&name, targets)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn list_skills() -> Result<Vec<SkillEntry>, String> {
     open_store()?.list_skills().map_err(|e| e.to_string())
 }
@@ -191,6 +199,36 @@ fn create_skill(name: String, description: Option<String>) -> Result<(), String>
 #[tauri::command]
 fn remove_skill(name: String) -> Result<(), String> {
     open_store()?.remove_skill(&name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn read_skill_content(name: String) -> Result<String, String> {
+    open_store()?
+        .read_skill_content(&name)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn write_skill_content(name: String, content: String) -> Result<(), String> {
+    open_store()?
+        .write_skill_content(&name, &content)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn install_skill_git(
+    url: String,
+    path: Option<String>,
+    name: Option<String>,
+) -> Result<String, String> {
+    let (skill_name, _) = install_skill_from_git(
+        &open_store()?,
+        &url,
+        path.as_deref(),
+        name.as_deref(),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(skill_name)
 }
 
 #[tauri::command]
@@ -358,6 +396,20 @@ fn run_doctor() -> Result<Vec<DoctorDto>, String> {
 }
 
 #[tauri::command]
+fn get_agents() -> Result<Vec<AgentStatus>, String> {
+    let store = open_store()?;
+    let home = home_dir()?;
+    inspect_agents(&store, &home).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn preview_diffs() -> Result<Vec<FileDiff>, String> {
+    let store = open_store()?;
+    let home = home_dir()?;
+    preview_sync_diffs(&store, &home, None).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn list_secrets() -> Result<Vec<String>, String> {
     list_secret_keys(&open_store()?).map_err(|e| e.to_string())
 }
@@ -382,10 +434,14 @@ fn main() {
             set_mcp_enabled,
             remove_mcp,
             check_mcp,
+            set_mcp_targets,
             list_skills,
             set_skill_enabled,
             create_skill,
             remove_skill,
+            read_skill_content,
+            write_skill_content,
+            install_skill_git,
             list_rules,
             upsert_rule,
             set_rule_enabled,
@@ -405,6 +461,8 @@ fn main() {
             sync_now,
             import_targets,
             run_doctor,
+            get_agents,
+            preview_diffs,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpecBox desktop app");

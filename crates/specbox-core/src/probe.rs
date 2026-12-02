@@ -9,14 +9,21 @@ use crate::models::McpServer;
 use crate::secrets::resolve_mcp_secrets;
 
 #[derive(Debug, Clone, Serialize)]
+pub struct McpToolInfo {
+    pub name: String,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ProbeResult {
     pub name: String,
     pub ok: bool,
     pub latency_ms: u64,
     pub detail: String,
+    pub tools: Vec<McpToolInfo>,
 }
 
-/// Probes an MCP server by sending a JSON-RPC `initialize` request (stdio)
+/// Probes an MCP server by sending a JSON-RPC `initialize` request + `tools/list` (stdio)
 /// or checking TCP reachability (HTTP/SSE).
 pub fn probe_mcp(name: &str, raw_server: &McpServer) -> ProbeResult {
     let srv = resolve_mcp_secrets(raw_server);
@@ -32,6 +39,7 @@ pub fn probe_mcp(name: &str, raw_server: &McpServer) -> ProbeResult {
             ok: false,
             latency_ms: 0,
             detail: "no command or url configured".to_string(),
+            tools: Vec::new(),
         };
     };
 
@@ -50,13 +58,18 @@ pub fn probe_mcp(name: &str, raw_server: &McpServer) -> ProbeResult {
                 ok: false,
                 latency_ms: start.elapsed().as_millis() as u64,
                 detail: format!("failed to spawn `{cmd}`: {e}"),
+                tools: Vec::new(),
             };
         }
     };
 
     if let Some(mut stdin) = child.stdin.take() {
         let init_req = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"specbox\",\"version\":\"0.1.0\"}}}\n";
+        let initialized_notif = "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n";
+        let tools_req = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n";
         let _ = stdin.write_all(init_req.as_bytes());
+        let _ = stdin.write_all(initialized_notif.as_bytes());
+        let _ = stdin.write_all(tools_req.as_bytes());
         let _ = stdin.flush();
     }
 
@@ -64,41 +77,80 @@ pub fn probe_mcp(name: &str, raw_server: &McpServer) -> ProbeResult {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         if let Some(out) = stdout {
-            let mut reader = BufReader::new(out);
-            let mut line = String::new();
-            if reader.read_line(&mut line).is_ok() && !line.trim().is_empty() {
-                let _ = tx.send(line);
+            let reader = BufReader::new(out);
+            for line in reader.lines().map_while(|l| l.ok()) {
+                if !line.trim().is_empty() && tx.send(line).is_err() {
+                    break;
+                }
             }
         }
     });
 
-    let res = match rx.recv_timeout(Duration::from_secs(3)) {
-        Ok(line) => {
-            let valid = serde_json::from_str::<serde_json::Value>(&line)
-                .map(|v| v.get("result").is_some() || v.get("error").is_some())
-                .unwrap_or(false);
-            ProbeResult {
-                name: name.to_string(),
-                ok: valid,
-                latency_ms: start.elapsed().as_millis() as u64,
-                detail: if valid {
-                    "MCP initialize handshake succeeded".to_string()
-                } else {
-                    format!("unexpected response: {}", line.trim())
-                },
+    let mut init_ok = false;
+    let mut tools = Vec::new();
+    let mut first_line = String::new();
+    let deadline = Instant::now() + Duration::from_secs(3);
+
+    while Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let Ok(line) = rx.recv_timeout(remaining) else {
+            break;
+        };
+        if first_line.is_empty() {
+            first_line = line.clone();
+        }
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) {
+            let id = val.get("id").and_then(|v| v.as_i64());
+            if id == Some(1) && (val.get("result").is_some() || val.get("error").is_some()) {
+                init_ok = val.get("result").is_some();
+                if !init_ok {
+                    break;
+                }
+            } else if id == Some(2) {
+                if let Some(arr) = val
+                    .get("result")
+                    .and_then(|r| r.get("tools"))
+                    .and_then(|t| t.as_array())
+                {
+                    for t in arr {
+                        if let Some(t_name) = t.get("name").and_then(|v| v.as_str()) {
+                            tools.push(McpToolInfo {
+                                name: t_name.to_string(),
+                                description: t
+                                    .get("description")
+                                    .and_then(|v| v.as_str())
+                                    .map(str::to_string),
+                            });
+                        }
+                    }
+                }
+                break;
             }
         }
-        Err(_) => ProbeResult {
-            name: name.to_string(),
-            ok: false,
-            latency_ms: start.elapsed().as_millis() as u64,
-            detail: "timed out waiting for MCP initialize response (3s)".to_string(),
-        },
-    };
+    }
 
     let _ = child.kill();
     let _ = child.wait();
-    res
+
+    let detail = if init_ok {
+        if tools.is_empty() {
+            "MCP initialize handshake succeeded".to_string()
+        } else {
+            format!("MCP handshake OK ({} tools discovered)", tools.len())
+        }
+    } else if first_line.is_empty() {
+        "timed out waiting for MCP initialize response (3s)".to_string()
+    } else {
+        format!("unexpected response: {}", first_line.trim())
+    };
+
+    ProbeResult {
+        name: name.to_string(),
+        ok: init_ok,
+        latency_ms: start.elapsed().as_millis() as u64,
+        detail,
+        tools,
+    }
 }
 
 fn probe_http(name: &str, url: &str, start: Instant) -> ProbeResult {
@@ -112,6 +164,7 @@ fn probe_http(name: &str, url: &str, start: Instant) -> ProbeResult {
             ok: false,
             latency_ms: 0,
             detail: format!("unsupported URL scheme: {url}"),
+            tools: Vec::new(),
         };
     };
 
@@ -128,6 +181,7 @@ fn probe_http(name: &str, url: &str, start: Instant) -> ProbeResult {
             ok: false,
             latency_ms: start.elapsed().as_millis() as u64,
             detail: format!("could not resolve host '{addr_str}'"),
+            tools: Vec::new(),
         };
     };
 
@@ -137,6 +191,7 @@ fn probe_http(name: &str, url: &str, start: Instant) -> ProbeResult {
             ok: false,
             latency_ms: start.elapsed().as_millis() as u64,
             detail: format!("no addresses for '{addr_str}'"),
+            tools: Vec::new(),
         };
     };
 
@@ -146,12 +201,14 @@ fn probe_http(name: &str, url: &str, start: Instant) -> ProbeResult {
             ok: true,
             latency_ms: start.elapsed().as_millis() as u64,
             detail: format!("endpoint {addr_str} reachable"),
+            tools: Vec::new(),
         },
         Err(e) => ProbeResult {
             name: name.to_string(),
             ok: false,
             latency_ms: start.elapsed().as_millis() as u64,
             detail: format!("connection to {addr_str} failed: {e}"),
+            tools: Vec::new(),
         },
     }
 }
