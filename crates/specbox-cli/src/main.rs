@@ -1,0 +1,564 @@
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use colored::Colorize;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+
+use specbox_core::{
+    doctor, import_from_targets, sync_all, McpServer, MemoryScope, Profile, Store, TargetId,
+};
+
+#[derive(Parser)]
+#[command(
+    name = "specbox",
+    version,
+    about = "Unified manager for AI MCPs, skills, configs, and memory"
+)]
+struct Cli {
+    /// Override the SpecBox root directory (defaults to ~/.specbox)
+    #[arg(long, global = true)]
+    root: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Commands,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Initialize the SpecBox store (~/.specbox)
+    Init,
+    /// Show active profile, targets, and counts
+    Status,
+    /// Scan installed AI clients and import existing MCPs and skills
+    Import,
+    /// Sync MCPs, skills, rules, and memory to enabled AI clients
+    Sync {
+        /// Preview changes without writing files
+        #[arg(long)]
+        dry_run: bool,
+        /// Sync only specific targets (e.g. --target cursor --target opencode)
+        #[arg(long = "target")]
+        targets: Vec<TargetId>,
+    },
+    /// Verify target paths and MCP command availability
+    Doctor,
+    /// Manage MCP servers
+    Mcp {
+        #[command(subcommand)]
+        action: McpCmd,
+    },
+    /// Manage AI skills
+    Skill {
+        #[command(subcommand)]
+        action: SkillCmd,
+    },
+    /// Manage reusable rules / instructions
+    Rule {
+        #[command(subcommand)]
+        action: RuleCmd,
+    },
+    /// Manage persistent AI memory
+    Memory {
+        #[command(subcommand)]
+        action: MemoryCmd,
+    },
+    /// Manage configuration profiles
+    Profile {
+        #[command(subcommand)]
+        action: ProfileCmd,
+    },
+    /// Manage enabled AI client targets
+    Target {
+        #[command(subcommand)]
+        action: TargetCmd,
+    },
+}
+
+#[derive(Subcommand)]
+enum McpCmd {
+    /// Add or update an MCP server
+    Add {
+        name: String,
+        #[arg(long)]
+        command: Option<String>,
+        #[arg(long = "arg")]
+        args: Vec<String>,
+        #[arg(long = "env", value_parser = parse_key_val)]
+        env: Vec<(String, String)>,
+        #[arg(long)]
+        url: Option<String>,
+        #[arg(long)]
+        description: Option<String>,
+        #[arg(long = "target")]
+        targets: Vec<TargetId>,
+    },
+    /// List configured MCP servers
+    List,
+    /// Enable an MCP server
+    Enable { name: String },
+    /// Disable an MCP server
+    Disable { name: String },
+    /// Remove an MCP server
+    Remove { name: String },
+}
+
+#[derive(Subcommand)]
+enum SkillCmd {
+    /// Add a skill from an existing directory or create a new template
+    Add {
+        name: String,
+        #[arg(long)]
+        from: Option<PathBuf>,
+        #[arg(long)]
+        description: Option<String>,
+    },
+    /// List skills
+    List,
+    /// Enable a skill
+    Enable { name: String },
+    /// Disable a skill
+    Disable { name: String },
+}
+
+#[derive(Subcommand)]
+enum RuleCmd {
+    /// Add or update a rule
+    Add {
+        name: String,
+        #[arg(long)]
+        content: Option<String>,
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    /// List rules
+    List,
+}
+
+#[derive(Subcommand)]
+enum MemoryCmd {
+    /// Add a persistent memory entry
+    Add {
+        title: String,
+        content: String,
+        #[arg(long = "tag")]
+        tags: Vec<String>,
+        #[arg(long)]
+        project: Option<String>,
+    },
+    /// List or search memory entries
+    List {
+        #[arg(long)]
+        search: Option<String>,
+    },
+    /// Remove a memory entry by ID
+    Remove { id: String },
+}
+
+#[derive(Subcommand)]
+enum ProfileCmd {
+    /// Create a new profile
+    Create {
+        name: String,
+        #[arg(long)]
+        description: Option<String>,
+    },
+    /// Switch the active profile
+    Use { name: String },
+    /// List available profiles
+    List,
+}
+
+#[derive(Subcommand)]
+enum TargetCmd {
+    /// List supported targets and whether they are enabled
+    List,
+    /// Enable a target client
+    Enable { target: TargetId },
+    /// Disable a target client
+    Disable { target: TargetId },
+}
+
+fn parse_key_val(s: &str) -> std::result::Result<(String, String), String> {
+    let (k, v) = s
+        .split_once('=')
+        .ok_or_else(|| format!("expected KEY=VALUE, got '{s}'"))?;
+    Ok((k.to_string(), v.to_string()))
+}
+
+fn resolve_store(root: Option<PathBuf>, init: bool) -> Result<Store> {
+    let root = match root {
+        Some(r) => r,
+        None => Store::default_root()?,
+    };
+    if init {
+        Ok(Store::init(root)?)
+    } else {
+        Ok(Store::open(root)?)
+    }
+}
+
+fn home_dir() -> Result<PathBuf> {
+    let base = Store::default_root()?;
+    Ok(base
+        .parent()
+        .context("could not resolve home directory")?
+        .to_path_buf())
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+
+    match cli.command {
+        Commands::Init => {
+            let store = resolve_store(cli.root, true)?;
+            println!(
+                "{} Initialized SpecBox at {}",
+                "✓".green().bold(),
+                store.root().display()
+            );
+        }
+        Commands::Status => {
+            let store = resolve_store(cli.root, false)?;
+            let cfg = store.load_config()?;
+            let cwd = std::env::current_dir().ok();
+            let bundle = store.resolve_bundle(cwd.as_deref())?;
+            let state = store.load_state()?;
+
+            println!("{}", "SpecBox Status".bold());
+            println!("  Store:          {}", store.root().display());
+            println!("  Active Profile: {}", bundle.profile_name.cyan());
+            println!(
+                "  Targets:        {}",
+                cfg.targets
+                    .iter()
+                    .map(|t| t.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+            println!("  Active MCPs:    {}", bundle.mcps.len());
+            println!("  Active Skills:  {}", bundle.skills.len());
+            println!("  Active Rules:   {}", bundle.rules.len());
+            println!("  Active Memory:  {}", bundle.memories.len());
+            if let Some(last) = state.last_sync {
+                println!("  Last Sync:      {}", last.to_rfc3339());
+            }
+        }
+        Commands::Import => {
+            let store = resolve_store(cli.root, false)?;
+            let home = home_dir()?;
+            let report = import_from_targets(&store, &home)?;
+            println!("{}", "Import Complete".bold());
+            for (name, target) in &report.imported_mcps {
+                println!("  {} MCP '{}' from {}", "+".green(), name, target);
+            }
+            for (name, target) in &report.imported_skills {
+                println!("  {} Skill '{}' from {}", "+".green(), name, target);
+            }
+            println!(
+                "  Imported {} MCP(s), {} skill(s) ({} already present).",
+                report.imported_mcps.len(),
+                report.imported_skills.len(),
+                report.skipped_existing
+            );
+        }
+        Commands::Sync { dry_run, targets } => {
+            let store = resolve_store(cli.root, false)?;
+            let home = home_dir()?;
+            let cwd = std::env::current_dir().ok();
+            let filter = if targets.is_empty() {
+                None
+            } else {
+                Some(targets.as_slice())
+            };
+            let report = sync_all(&store, &home, cwd.as_deref(), dry_run, filter)?;
+            let prefix = if report.dry_run { "[dry-run] " } else { "" };
+            println!(
+                "{}Synced profile '{}':",
+                prefix,
+                report.profile_name.cyan()
+            );
+            for t in report.targets {
+                let mcp_status = if t.mcp_changed { "updated" } else { "unchanged" };
+                let instr_status = if t.instructions_changed {
+                    "updated"
+                } else {
+                    "unchanged"
+                };
+                println!(
+                    "  {} {:<15} mcps: {} ({}), skills: {} synced / {} removed, instructions: {}",
+                    "•".cyan(),
+                    t.target.display_name(),
+                    t.mcp_count,
+                    mcp_status,
+                    t.skills_synced,
+                    t.skills_removed,
+                    instr_status
+                );
+            }
+        }
+        Commands::Doctor => {
+            let store = resolve_store(cli.root, false)?;
+            let home = home_dir()?;
+            let checks = doctor(&store, &home)?;
+            for c in checks {
+                let badge = if c.ok {
+                    "✓".green().bold()
+                } else {
+                    "!".yellow().bold()
+                };
+                println!("  {} [{}] {}: {}", badge, c.category, c.name, c.detail);
+            }
+        }
+        Commands::Mcp { action } => {
+            let store = resolve_store(cli.root, false)?;
+            match action {
+                McpCmd::Add {
+                    name,
+                    command,
+                    args,
+                    env,
+                    url,
+                    description,
+                    targets,
+                } => {
+                    let env_map: BTreeMap<String, String> = env.into_iter().collect();
+                    let srv = McpServer {
+                        enabled: true,
+                        description,
+                        command,
+                        args,
+                        env: env_map,
+                        url,
+                        headers: BTreeMap::new(),
+                        targets: if targets.is_empty() {
+                            None
+                        } else {
+                            Some(targets)
+                        },
+                    };
+                    store.upsert_mcp(&name, srv)?;
+                    println!("{} Saved MCP '{}'", "✓".green(), name);
+                }
+                McpCmd::List => {
+                    let reg = store.load_mcps()?;
+                    if reg.servers.is_empty() {
+                        println!("No MCP servers configured.");
+                    } else {
+                        for (name, srv) in reg.servers {
+                            let state = if srv.enabled {
+                                "enabled".green()
+                            } else {
+                                "disabled".dimmed()
+                            };
+                            let endpoint = srv
+                                .url
+                                .as_deref()
+                                .or(srv.command.as_deref())
+                                .unwrap_or("-");
+                            println!("  {:<20} [{}] {}", name.bold(), state, endpoint);
+                        }
+                    }
+                }
+                McpCmd::Enable { name } => {
+                    store.set_mcp_enabled(&name, true)?;
+                    println!("{} Enabled MCP '{}'", "✓".green(), name);
+                }
+                McpCmd::Disable { name } => {
+                    store.set_mcp_enabled(&name, false)?;
+                    println!("{} Disabled MCP '{}'", "✓".green(), name);
+                }
+                McpCmd::Remove { name } => {
+                    store.remove_mcp(&name)?;
+                    println!("{} Removed MCP '{}'", "✓".green(), name);
+                }
+            }
+        }
+        Commands::Skill { action } => {
+            let store = resolve_store(cli.root, false)?;
+            match action {
+                SkillCmd::Add {
+                    name,
+                    from,
+                    description,
+                } => {
+                    let path = if let Some(src) = from {
+                        store.add_skill_from_dir(&name, &src)?
+                    } else {
+                        store.create_skill_template(&name, description.as_deref())?
+                    };
+                    println!("{} Added skill '{}' at {}", "✓".green(), name, path.display());
+                }
+                SkillCmd::List => {
+                    let skills = store.list_skills()?;
+                    if skills.is_empty() {
+                        println!("No skills found.");
+                    } else {
+                        for s in skills {
+                            let state = if s.enabled {
+                                "enabled".green()
+                            } else {
+                                "disabled".dimmed()
+                            };
+                            let desc = s.description.as_deref().unwrap_or("");
+                            println!("  {:<20} [{}] {}", s.name.bold(), state, desc);
+                        }
+                    }
+                }
+                SkillCmd::Enable { name } => {
+                    store.set_skill_enabled(&name, true)?;
+                    println!("{} Enabled skill '{}'", "✓".green(), name);
+                }
+                SkillCmd::Disable { name } => {
+                    store.set_skill_enabled(&name, false)?;
+                    println!("{} Disabled skill '{}'", "✓".green(), name);
+                }
+            }
+        }
+        Commands::Rule { action } => {
+            let store = resolve_store(cli.root, false)?;
+            match action {
+                RuleCmd::Add {
+                    name,
+                    content,
+                    file,
+                } => {
+                    let body = match (content, file) {
+                        (Some(c), _) => c,
+                        (None, Some(f)) => fs::read_to_string(f)?,
+                        (None, None) => {
+                            anyhow::bail!("provide either --content or --file")
+                        }
+                    };
+                    let path = store.upsert_rule(&name, &body)?;
+                    println!("{} Saved rule '{}' at {}", "✓".green(), name, path.display());
+                }
+                RuleCmd::List => {
+                    let rules = store.list_rules()?;
+                    if rules.is_empty() {
+                        println!("No rules configured.");
+                    } else {
+                        for r in rules {
+                            let state = if r.enabled {
+                                "enabled".green()
+                            } else {
+                                "disabled".dimmed()
+                            };
+                            println!("  {:<20} [{}]", r.name.bold(), state);
+                        }
+                    }
+                }
+            }
+        }
+        Commands::Memory { action } => {
+            let store = resolve_store(cli.root, false)?;
+            match action {
+                MemoryCmd::Add {
+                    title,
+                    content,
+                    tags,
+                    project,
+                } => {
+                    let scope = if project.is_some() {
+                        MemoryScope::Project
+                    } else {
+                        MemoryScope::Global
+                    };
+                    let entry = store.add_memory(title, content, scope, project, tags)?;
+                    println!("{} Added memory '{}' ({})", "✓".green(), entry.title, entry.id);
+                }
+                MemoryCmd::List { search } => {
+                    let mems = store.load_memories()?;
+                    let q = search.map(|s| s.to_ascii_lowercase());
+                    let filtered: Vec<_> = mems
+                        .entries
+                        .into_iter()
+                        .filter(|m| {
+                            q.as_ref().map_or(true, |needle| {
+                                m.title.to_ascii_lowercase().contains(needle)
+                                    || m.content.to_ascii_lowercase().contains(needle)
+                                    || m.tags.iter().any(|t| t.to_ascii_lowercase().contains(needle))
+                            })
+                        })
+                        .collect();
+                    if filtered.is_empty() {
+                        println!("No memory entries found.");
+                    } else {
+                        for m in filtered {
+                            let tags = if m.tags.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" [{}]", m.tags.join(", "))
+                            };
+                            println!("  {} {}{}: {}", m.id.cyan(), m.title.bold(), tags, m.content);
+                        }
+                    }
+                }
+                MemoryCmd::Remove { id } => {
+                    store.remove_memory(&id)?;
+                    println!("{} Removed memory '{}'", "✓".green(), id);
+                }
+            }
+        }
+        Commands::Profile { action } => {
+            let store = resolve_store(cli.root, false)?;
+            match action {
+                ProfileCmd::Create { name, description } => {
+                    store.save_profile(&Profile {
+                        name: name.clone(),
+                        description,
+                        ..Default::default()
+                    })?;
+                    println!("{} Created profile '{}'", "✓".green(), name);
+                }
+                ProfileCmd::Use { name } => {
+                    store.set_active_profile(&name)?;
+                    println!("{} Active profile set to '{}'", "✓".green(), name);
+                }
+                ProfileCmd::List => {
+                    let cfg = store.load_config()?;
+                    for p in store.list_profiles()? {
+                        let marker = if p.name == cfg.active_profile {
+                            "*".green().bold()
+                        } else {
+                            " ".normal()
+                        };
+                        let desc = p.description.as_deref().unwrap_or("");
+                        println!("  {} {:<15} {}", marker, p.name.bold(), desc);
+                    }
+                }
+            }
+        }
+        Commands::Target { action } => {
+            let store = resolve_store(cli.root, false)?;
+            let mut cfg = store.load_config()?;
+            match action {
+                TargetCmd::List => {
+                    for &t in TargetId::all() {
+                        let enabled = cfg.targets.contains(&t);
+                        let badge = if enabled {
+                            "enabled".green()
+                        } else {
+                            "disabled".dimmed()
+                        };
+                        println!("  {:<16} [{}] {}", t.as_str().bold(), badge, t.display_name());
+                    }
+                }
+                TargetCmd::Enable { target } => {
+                    if !cfg.targets.contains(&target) {
+                        cfg.targets.push(target);
+                        store.save_config(&cfg)?;
+                    }
+                    println!("{} Enabled target '{}'", "✓".green(), target);
+                }
+                TargetCmd::Disable { target } => {
+                    cfg.targets.retain(|t| *t != target);
+                    store.save_config(&cfg)?;
+                    println!("{} Disabled target '{}'", "✓".green(), target);
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
