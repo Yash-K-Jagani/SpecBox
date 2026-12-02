@@ -251,6 +251,23 @@ fn create_profile(name: String, description: Option<String>) -> Result<(), Strin
 }
 
 #[tauri::command]
+fn update_profile(
+    name: String,
+    mcps: Option<Vec<String>>,
+    skills: Option<Vec<String>>,
+    rules: Option<Vec<String>>,
+    memory_tags: Option<Vec<String>>,
+) -> Result<(), String> {
+    let store = open_store()?;
+    let mut p = store.load_profile(&name).map_err(|e| e.to_string())?;
+    p.mcps = mcps;
+    p.skills = skills;
+    p.rules = rules;
+    p.memory_tags = memory_tags;
+    store.save_profile(&p).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn list_targets() -> Result<Vec<TargetInfoDto>, String> {
     let cfg = open_store()?.load_config().map_err(|e| e.to_string())?;
     Ok(TargetId::all()
@@ -367,6 +384,7 @@ fn main() {
             list_profiles,
             set_active_profile,
             create_profile,
+            update_profile,
             list_targets,
             set_target_enabled,
             list_secrets,

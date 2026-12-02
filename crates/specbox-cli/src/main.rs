@@ -85,6 +85,8 @@ enum Commands {
         #[arg(long)]
         profile: Option<String>,
     },
+    /// Launch the SpecBox desktop app
+    Ui,
 }
 
 #[derive(Subcommand)]
@@ -695,6 +697,12 @@ fn main() -> Result<()> {
             };
             fs::write(&path, body)?;
             println!("{} Created {}", "✓".green(), path.display());
+        }
+        Commands::Ui => {
+            std::process::Command::new("specbox-app")
+                .spawn()
+                .context("failed to launch `specbox-app` (install with `cargo install --path crates/specbox-app`)")?;
+            println!("{} Launched SpecBox desktop app", "✓".green());
         }
     }
 

@@ -283,14 +283,30 @@ async function renderMemory(el) {
 
 async function renderProfiles(el, active) {
   const profiles = await invoke("list_profiles");
+  const parseCsv = (val) => {
+    const t = val.trim();
+    if (!t || t === "*") return null;
+    return t.split(",").map((s) => s.trim()).filter(Boolean);
+  };
+  const fmtCsv = (arr) => (arr ? arr.join(", ") : "*");
+
   const rows = profiles.map((p) => `
-    <div class="row">
-      <div>
-        <div class="row-title">${esc(p.name)} ${p.name === active ? '<span class="badge ok">active</span>' : ""}</div>
-        <div class="row-sub">${esc(p.description || "")}</div>
+    <div class="card" style="margin-bottom: 10px;">
+      <div class="row" style="border:none;padding:0 0 10px 0;">
+        <div>
+          <div class="row-title">${esc(p.name)} ${p.name === active ? '<span class="badge ok">active</span>' : ""}</div>
+          <div class="row-sub">${esc(p.description || "")}</div>
+        </div>
+        <div class="row-actions">
+          ${p.name === active ? "" : `<button class="btn primary" data-use-profile="${esc(p.name)}">Activate</button>`}
+          <button class="btn" data-save-profile="${esc(p.name)}">Save Scope</button>
+        </div>
       </div>
-      <div class="row-actions">
-        ${p.name === active ? "" : `<button class="btn primary" data-use-profile="${esc(p.name)}">Activate</button>`}
+      <div class="form-row">
+        <input data-prof-mcps="${esc(p.name)}" value="${esc(fmtCsv(p.mcps))}" placeholder="MCPs (* for all, or comma-separated)" />
+        <input data-prof-skills="${esc(p.name)}" value="${esc(fmtCsv(p.skills))}" placeholder="Skills (* for all)" />
+        <input data-prof-rules="${esc(p.name)}" value="${esc(fmtCsv(p.rules))}" placeholder="Rules (* for all)" />
+        <input data-prof-tags="${esc(p.name)}" value="${esc(fmtCsv(p.memory_tags))}" placeholder="Memory tags (* for all)" />
       </div>
     </div>`).join("");
 
@@ -303,7 +319,7 @@ async function renderProfiles(el, active) {
         <button id="prof-add" class="btn primary">Create</button>
       </div>
     </div>
-    <div class="list">${rows}</div>`;
+    <div>${rows}</div>`;
 
   document.getElementById("prof-add").onclick = async () => {
     const name = document.getElementById("prof-name").value.trim();
@@ -318,6 +334,19 @@ async function renderProfiles(el, active) {
     b.onclick = async () => {
       await invoke("set_active_profile", { name: b.dataset.useProfile });
       showToast(`Switched to profile '${b.dataset.useProfile}'`);
+      render();
+    };
+  });
+
+  el.querySelectorAll("[data-save-profile]").forEach((b) => {
+    b.onclick = async () => {
+      const name = b.dataset.saveProfile;
+      const mcps = parseCsv(el.querySelector(`[data-prof-mcps="${name}"]`).value);
+      const skills = parseCsv(el.querySelector(`[data-prof-skills="${name}"]`).value);
+      const rules = parseCsv(el.querySelector(`[data-prof-rules="${name}"]`).value);
+      const memoryTags = parseCsv(el.querySelector(`[data-prof-tags="${name}"]`).value);
+      await invoke("update_profile", { name, mcps, skills, rules, memoryTags });
+      showToast(`Updated scope for profile '${name}'`);
       render();
     };
   });

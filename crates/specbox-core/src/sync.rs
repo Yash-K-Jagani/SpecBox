@@ -10,7 +10,7 @@ use crate::error::Result;
 use crate::models::{
     McpServer, ResolvedBundle, SkillSyncMode, TargetId,
 };
-use crate::secrets::resolve_mcp_secrets;
+use crate::secrets::{get_secret, resolve_mcp_secrets};
 use crate::store::{copy_dir_recursive, Store};
 
 #[derive(Debug, Clone)]
@@ -241,7 +241,7 @@ pub fn doctor(store: &Store, home_dir: &Path) -> Result<Vec<DoctorCheck>> {
             let found = command_exists(cmd);
             checks.push(DoctorCheck {
                 category: "MCP".to_string(),
-                name,
+                name: name.clone(),
                 ok: found,
                 detail: if found {
                     format!("command `{cmd}` found")
@@ -252,10 +252,26 @@ pub fn doctor(store: &Store, home_dir: &Path) -> Result<Vec<DoctorCheck>> {
         } else if let Some(url) = &srv.url {
             checks.push(DoctorCheck {
                 category: "MCP".to_string(),
-                name,
+                name: name.clone(),
                 ok: url.starts_with("http://") || url.starts_with("https://"),
                 detail: format!("remote URL: {url}"),
             });
+        }
+
+        for val in srv.env.values().chain(srv.headers.values()) {
+            if let Some(key) = val.strip_prefix("${secret:").and_then(|s| s.strip_suffix('}')) {
+                let ok = get_secret(key).is_ok();
+                checks.push(DoctorCheck {
+                    category: "Secret".to_string(),
+                    name: format!("{name}:{key}"),
+                    ok,
+                    detail: if ok {
+                        format!("secret '{key}' present in OS keyring")
+                    } else {
+                        format!("secret '{key}' missing from OS keyring (`specbox secret set {key} ...`)")
+                    },
+                });
+            }
         }
     }
 
