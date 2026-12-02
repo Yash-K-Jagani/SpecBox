@@ -92,6 +92,7 @@ async function renderMcps(el) {
           <div class="row-sub">${esc(endpoint)}</div>
         </div>
         <div class="row-actions">
+          <button class="btn" data-check-mcp="${esc(name)}">Check</button>
           <button class="btn" data-toggle-mcp="${esc(name)}" data-enabled="${!srv.enabled}">${srv.enabled ? "Disable" : "Enable"}</button>
           <button class="btn danger" data-del-mcp="${esc(name)}">Remove</button>
         </div>
@@ -125,6 +126,18 @@ async function renderMcps(el) {
     } catch (e) { showToast(String(e)); }
   };
 
+  el.querySelectorAll("[data-check-mcp]").forEach((b) => {
+    b.onclick = async () => {
+      b.disabled = true;
+      b.textContent = "Checking...";
+      try {
+        const res = await invoke("check_mcp", { name: b.dataset.checkMcp });
+        showToast(`${res.ok ? "✓" : "✗"} ${res.name} (${res.latency_ms}ms): ${res.detail}`);
+      } catch (e) { showToast(String(e)); }
+      b.disabled = false;
+      b.textContent = "Check";
+    };
+  });
   el.querySelectorAll("[data-toggle-mcp]").forEach((b) => {
     b.onclick = async () => {
       await invoke("set_mcp_enabled", { name: b.dataset.toggleMcp, enabled: b.dataset.enabled === "true" });

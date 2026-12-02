@@ -6,8 +6,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use specbox_core::{
-    doctor, import_from_targets, list_secret_keys, remove_secret, set_secret, sync_all, McpServer,
-    MemoryScope, Profile, Store, TargetId,
+    backup_init, backup_pull, backup_push, doctor, import_from_targets, install_skill_from_git,
+    list_secret_keys, probe_mcp, remove_secret, set_secret, sync_all, McpServer, MemoryScope,
+    Profile, Store, TargetId,
 };
 
 #[derive(Parser)]
@@ -79,6 +80,11 @@ enum Commands {
         #[command(subcommand)]
         action: SecretCmd,
     },
+    /// Git-backed backup and sync for ~/.specbox
+    Backup {
+        #[command(subcommand)]
+        action: BackupCmd,
+    },
     /// Initialize a per-project .specbox.toml in the current directory
     ProjectInit {
         /// Optional profile name to bind to this project
@@ -115,6 +121,8 @@ enum McpCmd {
     Disable { name: String },
     /// Remove an MCP server
     Remove { name: String },
+    /// Probe MCP server(s) with a live JSON-RPC initialize or TCP check
+    Check { name: Option<String> },
 }
 
 #[derive(Subcommand)]
@@ -126,6 +134,14 @@ enum SkillCmd {
         from: Option<PathBuf>,
         #[arg(long)]
         description: Option<String>,
+    },
+    /// Install a skill from a Git repository URL
+    Install {
+        url: String,
+        #[arg(long)]
+        path: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
     },
     /// List skills
     List,
@@ -227,6 +243,19 @@ enum SecretCmd {
     List,
     /// Remove a secret from the OS keyring
     Remove { key: String },
+}
+
+#[derive(Subcommand)]
+enum BackupCmd {
+    /// Initialize ~/.specbox as a Git repo with a remote URL
+    Init { remote: String },
+    /// Commit and push ~/.specbox to origin
+    Push {
+        #[arg(long, short)]
+        message: Option<String>,
+    },
+    /// Pull latest changes from origin into ~/.specbox
+    Pull,
 }
 
 fn parse_key_val(s: &str) -> std::result::Result<(String, String), String> {
@@ -422,6 +451,32 @@ fn main() -> Result<()> {
                     store.remove_mcp(&name)?;
                     println!("{} Removed MCP '{}'", "✓".green(), name);
                 }
+                McpCmd::Check { name } => {
+                    let reg = store.load_mcps()?;
+                    let targets: Vec<_> = match name {
+                        Some(n) => {
+                            let srv = reg
+                                .servers
+                                .get(&n)
+                                .with_context(|| format!("MCP '{n}' not found"))?;
+                            vec![(n, srv.clone())]
+                        }
+                        None => reg.servers.into_iter().filter(|(_, s)| s.enabled).collect(),
+                    };
+                    if targets.is_empty() {
+                        println!("No MCP servers to check.");
+                    } else {
+                        for (n, srv) in targets {
+                            let res = probe_mcp(&n, &srv);
+                            let badge = if res.ok {
+                                "✓".green().bold()
+                            } else {
+                                "✗".red().bold()
+                            };
+                            println!("  {} {:<20} ({}ms) {}", badge, res.name, res.latency_ms, res.detail);
+                        }
+                    }
+                }
             }
         }
         Commands::Skill { action } => {
@@ -438,6 +493,16 @@ fn main() -> Result<()> {
                         store.create_skill_template(&name, description.as_deref())?
                     };
                     println!("{} Added skill '{}' at {}", "✓".green(), name, path.display());
+                }
+                SkillCmd::Install { url, path, name } => {
+                    let (skill_name, dest) =
+                        install_skill_from_git(&store, &url, path.as_deref(), name.as_deref())?;
+                    println!(
+                        "{} Installed skill '{}' at {}",
+                        "✓".green(),
+                        skill_name,
+                        dest.display()
+                    );
                 }
                 SkillCmd::List => {
                     let skills = store.list_skills()?;
@@ -681,6 +746,23 @@ fn main() -> Result<()> {
                 SecretCmd::Remove { key } => {
                     remove_secret(&store, &key)?;
                     println!("{} Removed secret '{}'", "✓".green(), key);
+                }
+            }
+        }
+        Commands::Backup { action } => {
+            let store = resolve_store(cli.root, false)?;
+            match action {
+                BackupCmd::Init { remote } => {
+                    backup_init(&store, &remote)?;
+                    println!("{} Initialized Git backup with remote '{}'", "✓".green(), remote);
+                }
+                BackupCmd::Push { message } => {
+                    backup_push(&store, message.as_deref())?;
+                    println!("{} Pushed backup to origin", "✓".green());
+                }
+                BackupCmd::Pull => {
+                    backup_pull(&store)?;
+                    println!("{} Pulled latest backup from origin", "✓".green());
                 }
             }
         }

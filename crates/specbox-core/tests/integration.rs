@@ -74,7 +74,7 @@ fn test_init_and_sync_all_targets_preserves_manual_entries() {
 
     // Sync to all targets
     let report = sync_all(&store, &home, None, false, None).unwrap();
-    assert_eq!(report.targets.len(), 6);
+    assert_eq!(report.targets.len(), TargetId::all().len());
 
     // Verify Cursor kept manual-server and added github
     let cursor_json: serde_json::Value =

@@ -17,6 +17,8 @@ pub enum TargetId {
     Cursor,
     OpenCode,
     Codex,
+    Windsurf,
+    GeminiCli,
 }
 
 impl TargetId {
@@ -29,6 +31,8 @@ impl TargetId {
             TargetId::Cursor,
             TargetId::OpenCode,
             TargetId::Codex,
+            TargetId::Windsurf,
+            TargetId::GeminiCli,
         ]
     }
 
@@ -41,6 +45,8 @@ impl TargetId {
             TargetId::Cursor => "cursor",
             TargetId::OpenCode => "opencode",
             TargetId::Codex => "codex",
+            TargetId::Windsurf => "windsurf",
+            TargetId::GeminiCli => "gemini-cli",
         }
     }
 
@@ -53,6 +59,8 @@ impl TargetId {
             TargetId::Cursor => "Cursor",
             TargetId::OpenCode => "OpenCode CLI",
             TargetId::Codex => "Codex",
+            TargetId::Windsurf => "Windsurf",
+            TargetId::GeminiCli => "Gemini CLI",
         }
     }
 }
@@ -74,8 +82,10 @@ impl FromStr for TargetId {
             "cursor" => Ok(TargetId::Cursor),
             "opencode" | "open-code" | "opencode-cli" => Ok(TargetId::OpenCode),
             "codex" => Ok(TargetId::Codex),
+            "windsurf" => Ok(TargetId::Windsurf),
+            "gemini" | "gemini-cli" | "geminicli" => Ok(TargetId::GeminiCli),
             other => Err(SpecBoxError::InvalidConfig(format!(
-                "unknown target '{other}'. Valid targets: antigravity, claude-code, claude-desktop, cursor, opencode, codex"
+                "unknown target '{other}'. Valid targets: antigravity, claude-code, claude-desktop, cursor, opencode, codex, windsurf, gemini-cli"
             ))),
         }
     }

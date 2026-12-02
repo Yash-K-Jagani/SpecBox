@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use specbox_core::{
-    doctor, import_from_targets, list_secret_keys, remove_secret, set_secret, sync_all, McpServer,
-    MemoryEntry, MemoryScope, Profile, RuleEntry, SkillEntry, Store, TargetId,
+    doctor, import_from_targets, list_secret_keys, probe_mcp, remove_secret, set_secret, sync_all,
+    McpServer, MemoryEntry, MemoryScope, ProbeResult, Profile, RuleEntry, SkillEntry, Store,
+    TargetId,
 };
 
 #[derive(Serialize)]
@@ -155,6 +156,16 @@ fn set_mcp_enabled(name: String, enabled: bool) -> Result<(), String> {
 #[tauri::command]
 fn remove_mcp(name: String) -> Result<(), String> {
     open_store()?.remove_mcp(&name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn check_mcp(name: String) -> Result<ProbeResult, String> {
+    let reg = open_store()?.load_mcps().map_err(|e| e.to_string())?;
+    let srv = reg
+        .servers
+        .get(&name)
+        .ok_or_else(|| format!("MCP '{name}' not found"))?;
+    Ok(probe_mcp(&name, srv))
 }
 
 #[tauri::command]
@@ -370,6 +381,7 @@ fn main() {
             upsert_mcp,
             set_mcp_enabled,
             remove_mcp,
+            check_mcp,
             list_skills,
             set_skill_enabled,
             create_skill,

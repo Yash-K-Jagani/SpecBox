@@ -125,6 +125,25 @@ fn default_spec(id: TargetId, home: &Path) -> Result<TargetSpec> {
             skills_dir: Some(home.join(".codex").join("skills")),
             instructions_file: Some(home.join(".codex").join("AGENTS.md")),
         },
+        TargetId::Windsurf => TargetSpec {
+            id,
+            mcp_config_path: home.join(".codeium").join("windsurf").join("mcp_config.json"),
+            mcp_format: McpConfigFormat::StandardJson,
+            skills_dir: Some(home.join(".codeium").join("windsurf").join("skills")),
+            instructions_file: Some(
+                home.join(".codeium")
+                    .join("windsurf")
+                    .join("memories")
+                    .join("global_rules.md"),
+            ),
+        },
+        TargetId::GeminiCli => TargetSpec {
+            id,
+            mcp_config_path: home.join(".gemini").join("settings.json"),
+            mcp_format: McpConfigFormat::StandardJson,
+            skills_dir: Some(home.join(".gemini").join("skills")),
+            instructions_file: Some(home.join(".gemini").join("GEMINI.md")),
+        },
     };
     Ok(spec)
 }
