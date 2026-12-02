@@ -71,8 +71,8 @@ export function CommandPalette({ open, onClose, items }: Props) {
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
-        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-white/10">
-          <Search className="w-4 h-4 text-violet-400" />
+        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-[#242429]">
+          <Search className="w-4 h-4 text-zinc-400" />
           <input
             autoFocus
             value={query}
@@ -83,7 +83,7 @@ export function CommandPalette({ open, onClose, items }: Props) {
             placeholder="Jump to agent, MCP, skill, profile, or action..."
             className="w-full bg-transparent text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
           />
-          <kbd className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-zinc-400 border border-white/10 font-mono">
+          <kbd className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-zinc-400 border border-[#27272d] font-mono">
             ESC
           </kbd>
         </div>
@@ -100,10 +100,10 @@ export function CommandPalette({ open, onClose, items }: Props) {
                   item.onSelect();
                   onClose();
                 }}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left text-sm transition-colors cursor-pointer ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-left text-sm transition-colors cursor-pointer ${
                   idx === selectedIdx
-                    ? "bg-violet-500/20 text-violet-200 border border-violet-500/30"
-                    : "text-zinc-300 hover:bg-white/5 border border-transparent"
+                    ? "bg-white/10 text-zinc-100"
+                    : "text-zinc-300 hover:bg-white/5"
                 }`}
               >
                 <span className="flex items-center gap-2.5">

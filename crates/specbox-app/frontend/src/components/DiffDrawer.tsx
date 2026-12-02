@@ -39,7 +39,7 @@ export function DiffDrawer({ open, diffs, onClose, onApplySync }: Props) {
           <div className="flex items-center gap-2">
             <button
               onClick={onApplySync}
-              className="px-3.5 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold cursor-pointer shadow-[0_0_20px_rgba(139,92,246,0.35)]"
+              className="px-3.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold cursor-pointer"
             >
               Apply Sync
             </button>

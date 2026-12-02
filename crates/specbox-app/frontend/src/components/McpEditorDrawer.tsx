@@ -268,7 +268,7 @@ export function McpEditorDrawer({
                 setSaving(false);
               }
             }}
-            className="px-4 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+            className="px-4 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold cursor-pointer disabled:opacity-50"
           >
             {saving ? "Saving..." : "Save MCP"}
           </button>
