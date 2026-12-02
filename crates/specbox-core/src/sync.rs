@@ -10,7 +10,7 @@ use crate::adapters::{
 };
 use crate::error::Result;
 use crate::models::{
-    McpServer, ResolvedBundle, SkillSyncMode, TargetId,
+    McpServer, SkillSyncMode, TargetId,
 };
 use crate::secrets::{get_secret, resolve_mcp_secrets};
 use crate::store::{copy_dir_recursive, Store};

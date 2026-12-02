@@ -5,7 +5,7 @@ use tempfile::TempDir;
 use specbox_core::{
     build_full_context, import_from_targets, list_snapshots, mask_mcp_secrets, rollback_snapshot,
     security_audit, sync_all, upsert_sandbox, upsert_sdk, EnvKind, McpServer, MemoryScope, Profile,
-    SandboxEnv, SdkEntry, SdkLanguage, Store,
+    SandboxEnv, SdkEntry, SdkLanguage, Store, TargetId,
 };
 
 #[test]
