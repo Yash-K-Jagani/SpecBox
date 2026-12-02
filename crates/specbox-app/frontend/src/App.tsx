@@ -55,6 +55,7 @@ import type {
 type TabId =
   | "overview"
   | "agents"
+  | "tools"
   | "mcps"
   | "skills"
   | "rules"
@@ -72,8 +73,9 @@ const NAV_ITEMS: {
   sub: string;
 }[] = [
   { id: "overview", code: "SB", badgeColor: "bg-sky-500/20 text-sky-300", label: "Overview", sub: "control-plane" },
-  { id: "agents", code: "AG", badgeColor: "bg-emerald-500/20 text-emerald-300", label: "Agent Tools", sub: "10 adapters" },
-  { id: "mcps", code: "MC", badgeColor: "bg-amber-500/20 text-amber-300", label: "MCPs & Matrix", sub: "servers & tools" },
+  { id: "agents", code: "AG", badgeColor: "bg-emerald-500/20 text-emerald-300", label: "Agents", sub: "10 clients" },
+  { id: "tools", code: "TL", badgeColor: "bg-violet-500/20 text-violet-300", label: "Agent Tools", sub: "mcp tools" },
+  { id: "mcps", code: "MC", badgeColor: "bg-amber-500/20 text-amber-300", label: "MCPs & Matrix", sub: "servers" },
   { id: "skills", code: "SK", badgeColor: "bg-teal-500/20 text-teal-300", label: "Skills", sub: "SKILL.md" },
   { id: "rules", code: "RL", badgeColor: "bg-indigo-500/20 text-indigo-300", label: "Rules", sub: "instructions" },
   { id: "memory", code: "MM", badgeColor: "bg-cyan-500/20 text-cyan-300", label: "Memory", sub: "persistent" },
@@ -133,6 +135,8 @@ export default function App() {
   const [ruleContent, setRuleContent] = useState("");
   const [ruleMode, setRuleMode] = useState<"edit" | "split" | "preview">("split");
   const [memSearch, setMemSearch] = useState("");
+  const [toolSearch, setToolSearch] = useState("");
+  const [probingAll, setProbingAll] = useState(false);
 
   // Forms
   const [mcpName, setMcpName] = useState("");
@@ -410,6 +414,10 @@ export default function App() {
   const countForTab = (id: TabId): string | null => {
     if (!status) return null;
     if (id === "agents") return `${agents.filter((a) => a.detected).length}/${agents.length}`;
+    if (id === "tools") {
+      const totalTools = Object.values(probes).reduce((acc, p) => acc + p.tools.length, 0);
+      return totalTools > 0 ? String(totalTools) : null;
+    }
     if (id === "mcps") return String(status.mcp_count);
     if (id === "skills") return String(status.skill_count);
     if (id === "rules") return String(status.rule_count);
@@ -672,9 +680,15 @@ export default function App() {
                           <td className="px-4 py-2.5 font-mono text-zinc-300">{status.memory_count} entries</td>
                         </tr>
                         <tr className="hover:bg-white/[0.02] cursor-pointer" onClick={() => setTab("agents")}>
-                          <td className="px-4 py-2.5 text-zinc-200">Agent Tools</td>
+                          <td className="px-4 py-2.5 text-zinc-200">Agents</td>
                           <td className="px-4 py-2.5 font-mono text-zinc-300">
                             {agents.filter((a) => a.detected).length} detected / {agents.length} total
+                          </td>
+                        </tr>
+                        <tr className="hover:bg-white/[0.02] cursor-pointer" onClick={() => setTab("tools")}>
+                          <td className="px-4 py-2.5 text-zinc-200">Agent Tools</td>
+                          <td className="px-4 py-2.5 font-mono text-zinc-300">
+                            {Object.values(probes).reduce((acc, p) => acc + p.tools.length, 0)} discovered
                           </td>
                         </tr>
                       </tbody>
@@ -886,6 +900,121 @@ export default function App() {
                       </pre>
                     </div>
                   )}
+                </div>
+              )}
+
+              {tab === "tools" && (
+                <div className="max-w-4xl mx-auto space-y-4">
+                  <div className="p-3.5 rounded-xl t3-card flex flex-wrap items-center justify-between gap-3">
+                    <input
+                      value={toolSearch}
+                      onChange={(e) => setToolSearch(e.target.value)}
+                      placeholder="Filter tools by name, MCP server, or description..."
+                      className="px-3 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs flex-1 min-w-56"
+                    />
+                    <button
+                      disabled={probingAll}
+                      onClick={async () => {
+                        const enabledMcps = Object.entries(mcps).filter(([, s]) => s.enabled);
+                        if (enabledMcps.length === 0) {
+                          return notify("No enabled MCPs to probe", "tools", "warn");
+                        }
+                        setProbingAll(true);
+                        try {
+                          const results = await Promise.all(
+                            enabledMcps.map(([name]) => api.checkMcp(name))
+                          );
+                          const next: Record<string, ProbeResult> = { ...probes };
+                          let total = 0;
+                          for (const r of results) {
+                            next[r.name] = r;
+                            total += r.tools.length;
+                          }
+                          setProbes(next);
+                          notify(
+                            `Discovered ${total} tool(s) across ${results.length} MCP(s)`,
+                            "tools",
+                            "ok"
+                          );
+                        } finally {
+                          setProbingAll(false);
+                        }
+                      }}
+                      className="px-3.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-50 text-zinc-950 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-3.5 h-3.5 ${probingAll ? "animate-spin" : ""}`} />
+                      {probingAll ? "Discovering..." : "Discover Tools"}
+                    </button>
+                  </div>
+
+                  {(() => {
+                    const allTools = Object.entries(probes).flatMap(([mcpName, probe]) => {
+                      const srv = mcps[mcpName];
+                      const targetLabels = srv?.targets
+                        ? srv.targets.join(", ")
+                        : "all enabled agents";
+                      return probe.tools.map((t) => ({
+                        mcpName,
+                        toolName: t.name,
+                        description: t.description || "",
+                        targets: targetLabels,
+                      }));
+                    });
+                    const q = toolSearch.trim().toLowerCase();
+                    const filtered = allTools.filter(
+                      (t) =>
+                        !q ||
+                        t.toolName.toLowerCase().includes(q) ||
+                        t.mcpName.toLowerCase().includes(q) ||
+                        t.description.toLowerCase().includes(q)
+                    );
+
+                    if (allTools.length === 0) {
+                      return (
+                        <div className="p-10 text-center t3-card rounded-xl space-y-2">
+                          <Wrench className="w-6 h-6 text-zinc-500 mx-auto" />
+                          <div className="text-sm font-medium text-zinc-200">
+                            No agent tools discovered yet
+                          </div>
+                          <p className="text-xs text-zinc-500">
+                            Click <strong>Discover Tools</strong> above to query{" "}
+                            <code className="font-mono">tools/list</code> from your enabled MCP servers.
+                          </p>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="t3-card rounded-xl overflow-hidden">
+                        <table className="w-full text-xs">
+                          <thead>
+                            <tr className="border-b border-[#222227] text-zinc-400">
+                              <th className="text-left px-4 py-2.5 font-medium">Tool</th>
+                              <th className="text-left px-4 py-2.5 font-medium">MCP</th>
+                              <th className="text-left px-4 py-2.5 font-medium">Description</th>
+                              <th className="text-left px-4 py-2.5 font-medium">Available To</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#1d1d22]">
+                            {filtered.map((t) => (
+                              <tr key={`${t.mcpName}:${t.toolName}`} className="hover:bg-white/[0.02]">
+                                <td className="px-4 py-2.5 font-mono font-semibold text-zinc-100">
+                                  {t.toolName}
+                                </td>
+                                <td className="px-4 py-2.5 font-mono text-zinc-300">{t.mcpName}</td>
+                                <td className="px-4 py-2.5 text-zinc-400 max-w-md truncate">
+                                  {t.description || "—"}
+                                </td>
+                                <td className="px-4 py-2.5 font-mono text-zinc-500">
+                                  {t.targets}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 
