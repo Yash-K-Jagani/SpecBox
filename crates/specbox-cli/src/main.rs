@@ -8,7 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use specbox_core::{
-    backup_init, backup_pull, backup_push, build_full_context, detect_environments,
+    backup_init, backup_pull, backup_push, build_full_context, check_drift, detect_environments,
     detect_workspace_sdks, doctor, export_bundle, import_bundle, import_from_targets,
     install_skill_from_git, list_secret_keys, list_snapshots, load_environments, load_sdks,
     probe_all_mcps, remove_sandbox, remove_sdk, remove_secret, rollback_snapshot, security_audit,
@@ -129,7 +129,13 @@ enum Commands {
     /// Print full JSON context (MCPs, tools, agents, skills, rules, memory, sandboxes)
     Context,
     /// Run security audit for plaintext secrets and unsafe configurations
-    Audit,
+    Audit {
+        /// Exit with code 1 if any high-severity finding is detected
+        #[arg(long)]
+        strict: bool,
+    },
+    /// Detect target config files modified externally since the last sync
+    Drift,
     /// Export entire SpecBox setup to a portable JSON bundle (secrets masked)
     Export { file: PathBuf },
     /// Import a portable JSON bundle into ~/.specbox
@@ -1077,13 +1083,14 @@ fn main() -> Result<()> {
             let ctx = build_full_context(&store, &home, cwd.as_deref())?;
             println!("{}", serde_json::to_string_pretty(&ctx)?);
         }
-        Commands::Audit => {
+        Commands::Audit { strict } => {
             let store = resolve_store(cli.root, false)?;
             let findings = security_audit(&store)?;
+            let has_high = findings.iter().any(|f| f.severity == "high");
             if findings.is_empty() {
                 println!("{} Security audit passed with 0 findings.", "✓".green().bold());
             } else {
-                for f in findings {
+                for f in &findings {
                     println!(
                         "  {} [{}] {}: {} -> {}",
                         "!".yellow().bold(),
@@ -1092,6 +1099,20 @@ fn main() -> Result<()> {
                         f.message,
                         f.remediation
                     );
+                }
+                if strict && has_high {
+                    anyhow::bail!("strict security audit failed due to high-severity findings");
+                }
+            }
+        }
+        Commands::Drift => {
+            let store = resolve_store(cli.root, false)?;
+            let drifted = check_drift(&store)?;
+            if drifted.is_empty() {
+                println!("{} No external drift detected.", "✓".green().bold());
+            } else {
+                for d in drifted {
+                    println!("  {} {} ({})", "!".yellow().bold(), d.path, d.status);
                 }
             }
         }

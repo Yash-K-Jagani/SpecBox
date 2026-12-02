@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use specbox_core::{
-    backup_init, backup_pull, backup_push, backup_status, detect_environments,
+    backup_init, backup_pull, backup_push, backup_status, check_drift, detect_environments,
     detect_workspace_sdks, doctor, export_bundle, import_bundle, import_from_targets,
     inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, load_environments,
     load_sdks, load_tools_cache, preview_sync_diffs, probe_mcp, remove_sandbox, remove_sdk,
     remove_secret, rollback_snapshot, save_tools_cache_entry, security_audit, set_secret,
-    sync_all, upsert_sandbox, upsert_sdk, AgentStatus, BackupStatus, CustomTarget,
+    sync_all, upsert_sandbox, upsert_sdk, AgentStatus, BackupStatus, CustomTarget, DriftItem,
     EnvDiscoveryReport, EnvKind, FileDiff, McpConfigFormat, McpServer, MemoryEntry, MemoryScope,
     PortableBundle, ProbeResult, Profile, RuleEntry, SandboxEnv, SdkEntry, SdkLanguage,
     SecurityFinding, SkillEntry, SnapshotInfo, Store, TargetId,
@@ -743,6 +743,11 @@ fn api_import_bundle(json_str: String) -> Result<usize, String> {
 }
 
 #[tauri::command]
+fn get_drift() -> Result<Vec<DriftItem>, String> {
+    check_drift(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn list_secrets() -> Result<Vec<String>, String> {
     list_secret_keys(&open_store()?).map_err(|e| e.to_string())
 }
@@ -863,6 +868,7 @@ fn main() {
             set_tool_enabled,
             api_export_bundle,
             api_import_bundle,
+            get_drift,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpecBox desktop app");

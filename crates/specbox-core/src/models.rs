@@ -340,6 +340,9 @@ pub struct SyncState {
     /// Managed skill folder names per target.
     #[serde(default)]
     pub managed_skills: BTreeMap<TargetId, Vec<String>>,
+    /// FNV-1a 64-bit hashes of synced target files for drift detection.
+    #[serde(default)]
+    pub file_hashes: BTreeMap<String, u64>,
     pub last_sync: Option<DateTime<Utc>>,
 }
 

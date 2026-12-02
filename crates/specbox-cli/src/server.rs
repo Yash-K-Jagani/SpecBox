@@ -12,14 +12,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use specbox_core::{
-    backup_init, backup_pull, backup_push, backup_status, detect_environments,
+    backup_init, backup_pull, backup_push, backup_status, check_drift, detect_environments,
     detect_workspace_sdks, doctor, export_bundle, import_bundle, import_from_targets,
     inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, load_environments,
     load_sdks, load_tools_cache, preview_sync_diffs, probe_mcp, remove_sandbox, remove_sdk,
     remove_secret, rollback_snapshot, save_tools_cache_entry, security_audit, set_secret,
-    sync_all, upsert_sandbox, upsert_sdk, CustomTarget, EnvKind, McpConfigFormat, McpServer,
-    MemoryScope, PortableBundle, Profile, SandboxEnv, SdkEntry, SdkLanguage, SecurityFinding,
-    Store, TargetId,
+    sync_all, upsert_sandbox, upsert_sdk, CustomTarget, DriftItem, EnvKind, McpConfigFormat,
+    McpServer, MemoryScope, PortableBundle, Profile, SandboxEnv, SdkEntry, SdkLanguage,
+    SecurityFinding, Store, TargetId,
 };
 
 static FRONTEND_DIST: Dir = include_dir!("$CARGO_MANIFEST_DIR/../specbox-app/frontend/dist");
@@ -125,6 +125,7 @@ pub async fn run_server(root: Option<PathBuf>, port: u16) -> anyhow::Result<()> 
         .route("/api/set_tool_enabled", post(api_set_tool_enabled))
         .route("/api/export_bundle", post(api_export_bundle_route))
         .route("/api/import_bundle", post(api_import_bundle_route))
+        .route("/api/get_drift", post(api_get_drift))
         .route("/", get(serve_index))
         .route("/{*path}", get(serve_static))
         .with_state(state);
@@ -727,4 +728,8 @@ struct ImportBundleReq { json_str: String }
 async fn api_import_bundle_route(State(s): State<Arc<AppState>>, Json(r): Json<ImportBundleReq>) -> Result<Json<usize>, (StatusCode, String)> {
     let b: PortableBundle = serde_json::from_str(&r.json_str).map_err(err500)?;
     Ok(Json(import_bundle(&s.open_store()?, b).map_err(err500)?))
+}
+
+async fn api_get_drift(State(s): State<Arc<AppState>>) -> Result<Json<Vec<DriftItem>>, (StatusCode, String)> {
+    Ok(Json(check_drift(&s.open_store()?).map_err(err500)?))
 }

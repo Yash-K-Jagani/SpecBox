@@ -88,6 +88,12 @@ pub struct SnapshotInfo {
     pub file_count: usize,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct DriftItem {
+    pub path: String,
+    pub status: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct DoctorCheck {
     pub category: String,
@@ -283,6 +289,15 @@ pub fn sync_all(
     }
 
     if !dry_run {
+        // Record FNV-1a hashes of synced target files for drift detection
+        for &tid in &cfg.targets {
+            if let Ok(sp) = TargetSpec::resolve(tid, home_dir, &cfg) {
+                record_hash(&mut state.file_hashes, &sp.mcp_config_path);
+                if let Some(ip) = &sp.instructions_file {
+                    record_hash(&mut state.file_hashes, ip);
+                }
+            }
+        }
         state.last_sync = Some(Utc::now());
         store.save_state(&state)?;
     }
@@ -311,43 +326,62 @@ pub fn import_from_targets(store: &Store, home_dir: &Path) -> Result<ImportRepor
         skipped_existing: 0,
     };
 
-    for &target_id in TargetId::all() {
-        let spec = TargetSpec::resolve(target_id, home_dir, &cfg)?;
+    // Scan all targets in parallel for existing MCP configs and skills directories
+    let target_specs: Vec<(TargetId, TargetSpec)> = TargetId::all()
+        .iter()
+        .filter_map(|&tid| TargetSpec::resolve(tid, home_dir, &cfg).ok().map(|s| (tid, s)))
+        .collect();
 
-        if let Ok(target_mcps) = read_target_mcps(&spec) {
-            for (name, srv) in target_mcps {
-                if existing_mcps.servers.contains_key(&name) {
-                    report.skipped_existing += 1;
-                } else {
-                    existing_mcps.servers.insert(name.clone(), srv);
-                    report.imported_mcps.push((name, target_id.as_str().to_string()));
-                }
+    let scanned: Vec<(TargetId, BTreeMap<String, McpServer>, Vec<(String, PathBuf)>)> =
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = target_specs
+                .iter()
+                .map(|(tid, spec)| {
+                    scope.spawn(move || {
+                        let mcps = read_target_mcps(spec).unwrap_or_default();
+                        let mut skills_found = Vec::new();
+                        if let Some(skills_dir) = &spec.skills_dir {
+                            if skills_dir.is_dir() {
+                                if let Ok(entries) = fs::read_dir(skills_dir) {
+                                    for entry in entries.flatten() {
+                                        let path = entry.path();
+                                        if !path.is_dir() {
+                                            continue;
+                                        }
+                                        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                                            if !name.starts_with('.') {
+                                                skills_found.push((name.to_string(), path));
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        (*tid, mcps, skills_found)
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+
+    for (target_id, target_mcps, target_skills) in scanned {
+        for (name, srv) in target_mcps {
+            if existing_mcps.servers.contains_key(&name) {
+                report.skipped_existing += 1;
+            } else {
+                existing_mcps.servers.insert(name.clone(), srv);
+                report.imported_mcps.push((name, target_id.as_str().to_string()));
             }
         }
-
-        if let Some(skills_dir) = &spec.skills_dir {
-            if skills_dir.is_dir() {
-                if let Ok(entries) = fs::read_dir(skills_dir) {
-                    for entry in entries.flatten() {
-                        let path = entry.path();
-                        if !path.is_dir() {
-                            continue;
-                        }
-                        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                            continue;
-                        };
-                        if name.starts_with('.') {
-                            continue;
-                        }
-                        if existing_skills.contains(name)
-                            || report.imported_skills.iter().any(|(n, _)| n == name)
-                        {
-                            report.skipped_existing += 1;
-                        } else if store.add_skill_from_dir(name, &path).is_ok() {
-                            report.imported_skills.push((name.to_string(), target_id.as_str().to_string()));
-                        }
-                    }
-                }
+        for (name, path) in target_skills {
+            if existing_skills.contains(&name)
+                || report.imported_skills.iter().any(|(n, _)| n == &name)
+            {
+                report.skipped_existing += 1;
+            } else if store.add_skill_from_dir(&name, &path).is_ok() {
+                report
+                    .imported_skills
+                    .push((name, target_id.as_str().to_string()));
             }
         }
     }
@@ -714,6 +748,47 @@ pub fn rollback_snapshot(store: &Store, id: &str) -> Result<usize> {
     }
 
     Ok(restored)
+}
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn record_hash(map: &mut BTreeMap<String, u64>, path: &Path) {
+    if let Ok(bytes) = fs::read(path) {
+        map.insert(path.display().to_string(), fnv1a_64(&bytes));
+    }
+}
+
+/// Detects target config files that were externally modified or deleted since the last sync.
+pub fn check_drift(store: &Store) -> Result<Vec<DriftItem>> {
+    let state = store.load_state()?;
+    let mut drifted = Vec::new();
+    for (path_str, expected_hash) in state.file_hashes {
+        let path = Path::new(&path_str);
+        match fs::read(path) {
+            Ok(bytes) => {
+                if fnv1a_64(&bytes) != expected_hash {
+                    drifted.push(DriftItem {
+                        path: path_str,
+                        status: "modified externally".to_string(),
+                    });
+                }
+            }
+            Err(_) => {
+                drifted.push(DriftItem {
+                    path: path_str,
+                    status: "missing".to_string(),
+                });
+            }
+        }
+    }
+    Ok(drifted)
 }
 
 fn render_instructions_block_parts(

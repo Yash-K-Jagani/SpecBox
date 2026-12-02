@@ -40,6 +40,7 @@ import type {
   AgentStatus,
   BackupStatus,
   DoctorDto,
+  DriftItem,
   EnvDiscoveryReport,
   EnvKind,
   FileDiff,
@@ -166,6 +167,7 @@ export default function App() {
   const [sdkEnvKey, setSdkEnvKey] = useState("");
   const [disabledTools, setDisabledTools] = useState<string[]>([]);
   const [securityFindings, setSecurityFindings] = useState<SecurityFinding[]>([]);
+  const [drifts, setDrifts] = useState<DriftItem[]>([]);
 
   // Forms
   const [mcpName, setMcpName] = useState("");
@@ -223,7 +225,7 @@ export default function App() {
       const s = await api.getStatus(activeWorkspace);
       setStatus(s);
       if (!s.initialized) return;
-      const [ag, m, sk, ru, me, pr, se, sn, ws, bk, df, tc, srt, sbs, sdkList, dt] = await Promise.all([
+      const [ag, m, sk, ru, me, pr, se, sn, ws, bk, df, tc, srt, sbs, sdkList, dt, dr] = await Promise.all([
         api.getAgents(),
         api.listMcps(),
         api.listSkills(),
@@ -240,6 +242,7 @@ export default function App() {
         api.listSandboxes(),
         api.listSdks(),
         api.getDisabledTools(),
+        api.getDrift(),
       ]);
       setAgents(ag);
       setMcps(m);
@@ -274,6 +277,7 @@ export default function App() {
       setSandboxes(sbs);
       setSdks(sdkList);
       setDisabledTools(dt);
+      setDrifts(dr);
     } catch (e) {
       notify(String(e), "app", "error");
     }
@@ -642,7 +646,7 @@ export default function App() {
             </button>
           </div>
             <span className="text-[11px] font-mono text-zinc-500">
-            v0.4.0 · {pendingChanges === 0 ? "Synced" : `${pendingChanges} pending`}
+            v0.5.0 · {pendingChanges === 0 ? "Synced" : `${pendingChanges} pending`}
           </span>
         </div>
       </aside>
@@ -780,6 +784,11 @@ export default function App() {
                       </span>
                       <span className="text-emerald-400">+{status.mcp_count} mcps</span>
                       <span className="text-zinc-500">{status.skill_count} skills</span>
+                      {drifts.length > 0 && (
+                        <span className="text-amber-300">
+                          · {drifts.length} drifted externally
+                        </span>
+                      )}
                     </div>
                     <button
                       onClick={handlePreviewDiff}
@@ -1464,6 +1473,30 @@ export default function App() {
                         <Layers className="w-3.5 h-3.5" /> Agent Matrix
                       </button>
                     </div>
+                    {Object.keys(mcps).length > 0 && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          onClick={async () => {
+                            await Promise.all(Object.keys(mcps).map((k) => api.setMcpEnabled(k, true)));
+                            notify("Enabled all MCP servers", "mcp", "ok");
+                            refresh();
+                          }}
+                          className="px-2.5 py-1 rounded-md bg-[#1c1c21] border border-[#2a2a32] text-xs text-zinc-300 cursor-pointer"
+                        >
+                          Enable All
+                        </button>
+                        <button
+                          onClick={async () => {
+                            await Promise.all(Object.keys(mcps).map((k) => api.setMcpEnabled(k, false)));
+                            notify("Disabled all MCP servers", "mcp", "info");
+                            refresh();
+                          }}
+                          className="px-2.5 py-1 rounded-md bg-[#1c1c21] border border-[#2a2a32] text-xs text-zinc-400 cursor-pointer"
+                        >
+                          Disable All
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <div className="p-3.5 rounded-xl t3-card flex flex-wrap gap-2">

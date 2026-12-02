@@ -62,6 +62,11 @@ export interface SecurityFinding {
   remediation: string;
 }
 
+export interface DriftItem {
+  path: string;
+  status: string;
+}
+
 export interface StatusDto {
   initialized: boolean;
   store_path: string;

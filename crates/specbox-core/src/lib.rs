@@ -32,7 +32,7 @@ pub use secrets::{get_secret, list_secret_keys, remove_secret, set_secret};
 pub use security::{mask_mcp_secrets, security_audit, validate_safe_name, SecurityFinding};
 pub use store::Store;
 pub use sync::{
-    doctor, import_from_targets, inspect_agents, list_snapshots, preview_sync_diffs,
-    rollback_snapshot, sync_all, AgentStatus, DoctorCheck, FileDiff, ImportReport, SnapshotInfo,
-    SyncReport,
+    check_drift, doctor, import_from_targets, inspect_agents, list_snapshots, preview_sync_diffs,
+    prune_snapshots, rollback_snapshot, sync_all, AgentStatus, DoctorCheck, DriftItem, FileDiff,
+    ImportReport, SnapshotInfo, SyncReport,
 };

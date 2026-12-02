@@ -3,10 +3,10 @@ use std::fs;
 use tempfile::TempDir;
 
 use specbox_core::{
-    build_full_context, export_bundle, import_bundle, import_from_targets, list_snapshots,
-    mask_mcp_secrets, rollback_snapshot, security_audit, sync_all, upsert_sandbox, upsert_sdk,
-    validate_safe_name, EnvKind, McpServer, MemoryScope, Profile, SandboxEnv, SdkEntry,
-    SdkLanguage, Store, TargetId,
+    build_full_context, check_drift, export_bundle, import_bundle, import_from_targets,
+    list_snapshots, mask_mcp_secrets, prune_snapshots, rollback_snapshot, security_audit,
+    sync_all, upsert_sandbox, upsert_sdk, validate_safe_name, EnvKind, McpServer, MemoryScope,
+    Profile, SandboxEnv, SdkEntry, SdkLanguage, Store, TargetId,
 };
 
 #[test]
@@ -340,4 +340,41 @@ fn test_path_traversal_guard_and_portable_bundle_roundtrip() {
     assert!(store2.load_mcps().unwrap().servers.contains_key("risky"));
     assert_eq!(store2.list_skills().unwrap().len(), 1);
     assert_eq!(store2.list_rules().unwrap().len(), 1);
+}
+
+#[test]
+fn test_drift_detection_and_snapshot_pruning() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let store = Store::init(home.join(".specbox")).unwrap();
+
+    store
+        .upsert_mcp(
+            "fs",
+            McpServer {
+                enabled: true,
+                description: None,
+                command: Some("npx".into()),
+                args: vec![],
+                env: BTreeMap::new(),
+                url: None,
+                headers: BTreeMap::new(),
+                targets: None,
+            },
+        )
+        .unwrap();
+
+    sync_all(&store, &home, None, false, None).unwrap();
+    assert!(check_drift(&store).unwrap().is_empty());
+
+    // Externally modify Cursor's mcp.json
+    let cursor_mcp = home.join(".cursor").join("mcp.json");
+    fs::write(&cursor_mcp, "{\"mcpServers\": {\"tampered\": true}}\n").unwrap();
+    let drifted = check_drift(&store).unwrap();
+    assert_eq!(drifted.len(), 1);
+    assert_eq!(drifted[0].status, "modified externally");
+
+    // Snapshot pruning
+    assert_eq!(prune_snapshots(&store, 0).unwrap(), 1);
+    assert!(list_snapshots(&store).unwrap().is_empty());
 }

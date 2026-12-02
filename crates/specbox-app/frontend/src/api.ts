@@ -2,6 +2,7 @@ import type {
   AgentStatus,
   BackupStatus,
   DoctorDto,
+  DriftItem,
   EnvDiscoveryReport,
   EnvKind,
   FileDiff,
@@ -243,4 +244,6 @@ export const api = {
     invoke<string>("api_export_bundle"),
   importBundle: (jsonStr: string) =>
     invoke<number>("api_import_bundle", { jsonStr }),
+  getDrift: () =>
+    invoke<DriftItem[]>("get_drift"),
 };
