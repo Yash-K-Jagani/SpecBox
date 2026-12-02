@@ -131,6 +131,8 @@ enum SkillCmd {
     Enable { name: String },
     /// Disable a skill
     Disable { name: String },
+    /// Remove a skill
+    Remove { name: String },
 }
 
 #[derive(Subcommand)]
@@ -145,6 +147,12 @@ enum RuleCmd {
     },
     /// List rules
     List,
+    /// Enable a rule
+    Enable { name: String },
+    /// Disable a rule
+    Disable { name: String },
+    /// Remove a rule
+    Remove { name: String },
 }
 
 #[derive(Subcommand)]
@@ -174,6 +182,24 @@ enum ProfileCmd {
         name: String,
         #[arg(long)]
         description: Option<String>,
+    },
+    /// Configure which MCPs, skills, rules, or memory tags a profile includes
+    Set {
+        name: String,
+        #[arg(long, value_delimiter = ',')]
+        mcps: Option<Vec<String>>,
+        #[arg(long, value_delimiter = ',')]
+        skills: Option<Vec<String>>,
+        #[arg(long, value_delimiter = ',')]
+        rules: Option<Vec<String>>,
+        #[arg(long, value_delimiter = ',')]
+        memory_tags: Option<Vec<String>>,
+        #[arg(long)]
+        all_mcps: bool,
+        #[arg(long)]
+        all_skills: bool,
+        #[arg(long)]
+        all_rules: bool,
     },
     /// Switch the active profile
     Use { name: String },
@@ -435,6 +461,10 @@ fn main() -> Result<()> {
                     store.set_skill_enabled(&name, false)?;
                     println!("{} Disabled skill '{}'", "✓".green(), name);
                 }
+                SkillCmd::Remove { name } => {
+                    store.remove_skill(&name)?;
+                    println!("{} Removed skill '{}'", "✓".green(), name);
+                }
             }
         }
         Commands::Rule { action } => {
@@ -469,6 +499,18 @@ fn main() -> Result<()> {
                             println!("  {:<20} [{}]", r.name.bold(), state);
                         }
                     }
+                }
+                RuleCmd::Enable { name } => {
+                    store.set_rule_enabled(&name, true)?;
+                    println!("{} Enabled rule '{}'", "✓".green(), name);
+                }
+                RuleCmd::Disable { name } => {
+                    store.set_rule_enabled(&name, false)?;
+                    println!("{} Disabled rule '{}'", "✓".green(), name);
+                }
+                RuleCmd::Remove { name } => {
+                    store.remove_rule(&name)?;
+                    println!("{} Removed rule '{}'", "✓".green(), name);
                 }
             }
         }
@@ -532,6 +574,38 @@ fn main() -> Result<()> {
                         ..Default::default()
                     })?;
                     println!("{} Created profile '{}'", "✓".green(), name);
+                }
+                ProfileCmd::Set {
+                    name,
+                    mcps,
+                    skills,
+                    rules,
+                    memory_tags,
+                    all_mcps,
+                    all_skills,
+                    all_rules,
+                } => {
+                    let mut p = store.load_profile(&name)?;
+                    if all_mcps {
+                        p.mcps = None;
+                    } else if let Some(m) = mcps {
+                        p.mcps = Some(m);
+                    }
+                    if all_skills {
+                        p.skills = None;
+                    } else if let Some(s) = skills {
+                        p.skills = Some(s);
+                    }
+                    if all_rules {
+                        p.rules = None;
+                    } else if let Some(r) = rules {
+                        p.rules = Some(r);
+                    }
+                    if let Some(tags) = memory_tags {
+                        p.memory_tags = Some(tags);
+                    }
+                    store.save_profile(&p)?;
+                    println!("{} Updated profile '{}'", "✓".green(), name);
                 }
                 ProfileCmd::Use { name } => {
                     store.set_active_profile(&name)?;

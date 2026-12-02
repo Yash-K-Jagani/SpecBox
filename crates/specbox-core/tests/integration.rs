@@ -3,7 +3,7 @@ use std::fs;
 use tempfile::TempDir;
 
 use specbox_core::{
-    import_from_targets, sync_all, McpServer, MemoryScope, Store, TargetId,
+    import_from_targets, sync_all, McpServer, MemoryScope, Profile, Store, TargetId,
 };
 
 #[test]
@@ -137,4 +137,82 @@ fn test_import_from_targets() {
         report.imported_skills,
         vec![("my-skill".to_string(), TargetId::Antigravity)]
     );
+}
+
+#[test]
+fn test_profile_filtering_project_override_and_crud() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let project = tmp.path().join("my-repo");
+    fs::create_dir_all(&project).unwrap();
+
+    let store = Store::init(home.join(".specbox")).unwrap();
+
+    store
+        .upsert_mcp(
+            "a",
+            McpServer {
+                enabled: true,
+                description: None,
+                command: Some("echo".into()),
+                args: vec![],
+                env: BTreeMap::new(),
+                url: None,
+                headers: BTreeMap::new(),
+                targets: None,
+            },
+        )
+        .unwrap();
+    store
+        .upsert_mcp(
+            "b",
+            McpServer {
+                enabled: true,
+                description: None,
+                command: Some("echo".into()),
+                args: vec![],
+                env: BTreeMap::new(),
+                url: None,
+                headers: BTreeMap::new(),
+                targets: None,
+            },
+        )
+        .unwrap();
+
+    store.create_skill_template("s1", None).unwrap();
+    store.create_skill_template("s2", None).unwrap();
+    store.upsert_rule("r1", "Rule 1").unwrap();
+    store.upsert_rule("r2", "Rule 2").unwrap();
+
+    // Disable & remove rule/skill
+    store.set_rule_enabled("r2", false).unwrap();
+    assert_eq!(store.list_rules().unwrap().iter().filter(|r| r.enabled).count(), 1);
+    store.remove_rule("r2").unwrap();
+    assert_eq!(store.list_rules().unwrap().len(), 1);
+    store.remove_skill("s2").unwrap();
+    assert_eq!(store.list_skills().unwrap().len(), 1);
+
+    // Create a profile that only includes MCP "a"
+    store
+        .save_profile(&Profile {
+            name: "work".into(),
+            description: None,
+            mcps: Some(vec!["a".into()]),
+            skills: None,
+            rules: None,
+            memory_tags: None,
+        })
+        .unwrap();
+
+    // Project .specbox.toml activates "work" and adds MCP "b" back for this repo
+    fs::write(
+        project.join(".specbox.toml"),
+        "profile = \"work\"\nmcps = [\"b\"]\n",
+    )
+    .unwrap();
+
+    let bundle = store.resolve_bundle(Some(&project)).unwrap();
+    assert_eq!(bundle.profile_name, "work");
+    assert!(bundle.mcps.contains_key("a"));
+    assert!(bundle.mcps.contains_key("b"));
 }

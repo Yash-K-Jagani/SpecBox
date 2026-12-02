@@ -178,6 +178,11 @@ fn create_skill(name: String, description: Option<String>) -> Result<(), String>
 }
 
 #[tauri::command]
+fn remove_skill(name: String) -> Result<(), String> {
+    open_store()?.remove_skill(&name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn list_rules() -> Result<Vec<RuleEntry>, String> {
     open_store()?.list_rules().map_err(|e| e.to_string())
 }
@@ -188,6 +193,18 @@ fn upsert_rule(name: String, content: String) -> Result<(), String> {
         .upsert_rule(&name, &content)
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_rule_enabled(name: String, enabled: bool) -> Result<(), String> {
+    open_store()?
+        .set_rule_enabled(&name, enabled)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_rule(name: String) -> Result<(), String> {
+    open_store()?.remove_rule(&name).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -339,8 +356,11 @@ fn main() {
             list_skills,
             set_skill_enabled,
             create_skill,
+            remove_skill,
             list_rules,
             upsert_rule,
+            set_rule_enabled,
+            remove_rule,
             list_memories,
             add_memory,
             remove_memory,

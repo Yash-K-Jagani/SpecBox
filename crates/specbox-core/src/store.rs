@@ -250,6 +250,15 @@ impl Store {
         Ok(())
     }
 
+    pub fn remove_skill(&self, name: &str) -> Result<()> {
+        let dir = self.skills_dir().join(name);
+        if !dir.is_dir() {
+            return Err(SpecBoxError::NotFound(format!("skill '{name}'")));
+        }
+        fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
     // --- Rules ---
 
     pub fn list_rules(&self) -> Result<Vec<RuleEntry>> {
@@ -284,9 +293,44 @@ impl Store {
     }
 
     pub fn upsert_rule(&self, name: &str, content: &str) -> Result<PathBuf> {
+        let disabled_path = self.rules_dir().join(format!("{name}.disabled.md"));
+        if disabled_path.exists() {
+            fs::remove_file(disabled_path)?;
+        }
         let path = self.rules_dir().join(format!("{name}.md"));
         fs::write(&path, content)?;
         Ok(path)
+    }
+
+    pub fn set_rule_enabled(&self, name: &str, enabled: bool) -> Result<()> {
+        let active = self.rules_dir().join(format!("{name}.md"));
+        let disabled = self.rules_dir().join(format!("{name}.disabled.md"));
+        if enabled {
+            if disabled.exists() {
+                fs::rename(disabled, active)?;
+            } else if !active.exists() {
+                return Err(SpecBoxError::NotFound(format!("rule '{name}'")));
+            }
+        } else if active.exists() {
+            fs::rename(active, disabled)?;
+        } else if !disabled.exists() {
+            return Err(SpecBoxError::NotFound(format!("rule '{name}'")));
+        }
+        Ok(())
+    }
+
+    pub fn remove_rule(&self, name: &str) -> Result<()> {
+        let active = self.rules_dir().join(format!("{name}.md"));
+        let disabled = self.rules_dir().join(format!("{name}.disabled.md"));
+        if active.exists() {
+            fs::remove_file(active)?;
+            Ok(())
+        } else if disabled.exists() {
+            fs::remove_file(disabled)?;
+            Ok(())
+        } else {
+            Err(SpecBoxError::NotFound(format!("rule '{name}'")))
+        }
     }
 
     // --- Memory ---

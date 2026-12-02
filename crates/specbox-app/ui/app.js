@@ -150,6 +150,7 @@ async function renderSkills(el) {
       </div>
       <div class="row-actions">
         <button class="btn" data-toggle-skill="${esc(s.name)}" data-enabled="${!s.enabled}">${s.enabled ? "Disable" : "Enable"}</button>
+        <button class="btn danger" data-del-skill="${esc(s.name)}">Remove</button>
       </div>
     </div>`).join("");
 
@@ -181,6 +182,13 @@ async function renderSkills(el) {
       render();
     };
   });
+  el.querySelectorAll("[data-del-skill]").forEach((b) => {
+    b.onclick = async () => {
+      await invoke("remove_skill", { name: b.dataset.delSkill });
+      showToast(`Removed skill '${b.dataset.delSkill}'`);
+      render();
+    };
+  });
 }
 
 async function renderRules(el) {
@@ -188,8 +196,12 @@ async function renderRules(el) {
   const rows = rules.map((r) => `
     <div class="row">
       <div>
-        <div class="row-title">${esc(r.name)}</div>
+        <div class="row-title">${esc(r.name)} <span class="badge ${r.enabled ? "ok" : "warn"}">${r.enabled ? "enabled" : "disabled"}</span></div>
         <div class="row-sub">${esc(r.content)}</div>
+      </div>
+      <div class="row-actions">
+        <button class="btn" data-toggle-rule="${esc(r.name)}" data-enabled="${!r.enabled}">${r.enabled ? "Disable" : "Enable"}</button>
+        <button class="btn danger" data-del-rule="${esc(r.name)}">Remove</button>
       </div>
     </div>`).join("");
 
@@ -210,6 +222,20 @@ async function renderRules(el) {
     showToast(`Saved rule '${name}'`);
     render();
   };
+
+  el.querySelectorAll("[data-toggle-rule]").forEach((b) => {
+    b.onclick = async () => {
+      await invoke("set_rule_enabled", { name: b.dataset.toggleRule, enabled: b.dataset.enabled === "true" });
+      render();
+    };
+  });
+  el.querySelectorAll("[data-del-rule]").forEach((b) => {
+    b.onclick = async () => {
+      await invoke("remove_rule", { name: b.dataset.delRule });
+      showToast(`Removed rule '${b.dataset.delRule}'`);
+      render();
+    };
+  });
 }
 
 async function renderMemory(el) {
