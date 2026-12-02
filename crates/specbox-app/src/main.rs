@@ -6,9 +6,9 @@ use std::path::PathBuf;
 
 use specbox_core::{
     doctor, import_from_targets, inspect_agents, install_skill_from_git, list_secret_keys,
-    preview_sync_diffs, probe_mcp, remove_secret, set_secret, sync_all, AgentStatus, FileDiff,
-    McpServer, MemoryEntry, MemoryScope, ProbeResult, Profile, RuleEntry, SkillEntry, Store,
-    TargetId,
+    list_snapshots, preview_sync_diffs, probe_mcp, remove_secret, rollback_snapshot, set_secret,
+    sync_all, AgentStatus, CustomTarget, FileDiff, McpConfigFormat, McpServer, MemoryEntry,
+    MemoryScope, ProbeResult, Profile, RuleEntry, SkillEntry, SnapshotInfo, Store, TargetId,
 };
 
 #[derive(Serialize)]
@@ -79,11 +79,11 @@ fn open_store() -> Result<Store, String> {
 fn init_store() -> Result<StatusDto, String> {
     let root = Store::default_root().map_err(|e| e.to_string())?;
     Store::init(root).map_err(|e| e.to_string())?;
-    get_status()
+    get_status(None)
 }
 
 #[tauri::command]
-fn get_status() -> Result<StatusDto, String> {
+fn get_status(workspace: Option<String>) -> Result<StatusDto, String> {
     let root = Store::default_root().map_err(|e| e.to_string())?;
     let Ok(store) = Store::open(root.clone()) else {
         return Ok(StatusDto {
@@ -100,7 +100,10 @@ fn get_status() -> Result<StatusDto, String> {
     };
 
     let cfg = store.load_config().map_err(|e| e.to_string())?;
-    let bundle = store.resolve_bundle(None).map_err(|e| e.to_string())?;
+    let ws = workspace.map(PathBuf::from);
+    let bundle = store
+        .resolve_bundle(ws.as_deref())
+        .map_err(|e| e.to_string())?;
     let state = store.load_state().map_err(|e| e.to_string())?;
 
     Ok(StatusDto {
@@ -345,10 +348,12 @@ fn set_target_enabled(target: TargetId, enabled: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn sync_now(dry_run: bool) -> Result<SyncReportDto, String> {
+fn sync_now(dry_run: bool, workspace: Option<String>) -> Result<SyncReportDto, String> {
     let store = open_store()?;
     let home = home_dir()?;
-    let report = sync_all(&store, &home, None, dry_run, None).map_err(|e| e.to_string())?;
+    let ws = workspace.map(PathBuf::from);
+    let report =
+        sync_all(&store, &home, ws.as_deref(), dry_run, None).map_err(|e| e.to_string())?;
     Ok(SyncReportDto {
         profile_name: report.profile_name,
         dry_run: report.dry_run,
@@ -356,7 +361,7 @@ fn sync_now(dry_run: bool) -> Result<SyncReportDto, String> {
             .targets
             .into_iter()
             .map(|t| SyncTargetDto {
-                target: t.target.display_name().to_string(),
+                target: t.target,
                 mcp_changed: t.mcp_changed,
                 mcp_count: t.mcp_count,
                 skills_synced: t.skills_synced,
@@ -403,10 +408,81 @@ fn get_agents() -> Result<Vec<AgentStatus>, String> {
 }
 
 #[tauri::command]
-fn preview_diffs() -> Result<Vec<FileDiff>, String> {
+fn preview_diffs(workspace: Option<String>) -> Result<Vec<FileDiff>, String> {
     let store = open_store()?;
     let home = home_dir()?;
-    preview_sync_diffs(&store, &home, None).map_err(|e| e.to_string())
+    let ws = workspace.map(PathBuf::from);
+    preview_sync_diffs(&store, &home, ws.as_deref()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_custom_target(
+    id: String,
+    display_name: String,
+    mcp_config_path: String,
+    mcp_format: McpConfigFormat,
+    skills_dir: Option<String>,
+    instructions_file: Option<String>,
+) -> Result<(), String> {
+    open_store()?
+        .add_custom_target(CustomTarget {
+            id,
+            display_name,
+            mcp_config_path: PathBuf::from(mcp_config_path),
+            mcp_format,
+            skills_dir: skills_dir.filter(|s| !s.trim().is_empty()).map(PathBuf::from),
+            instructions_file: instructions_file
+                .filter(|s| !s.trim().is_empty())
+                .map(PathBuf::from),
+            enabled: true,
+        })
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_custom_target_enabled(id: String, enabled: bool) -> Result<(), String> {
+    open_store()?
+        .set_custom_target_enabled(&id, enabled)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_custom_target(id: String) -> Result<(), String> {
+    open_store()?
+        .remove_custom_target(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_workspaces() -> Result<Vec<String>, String> {
+    open_store()?
+        .list_workspaces()
+        .map(|ws| ws.into_iter().map(|p| p.display().to_string()).collect())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn add_workspace(path: String) -> Result<(), String> {
+    open_store()?
+        .add_workspace(PathBuf::from(path))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn remove_workspace(path: String) -> Result<(), String> {
+    open_store()?
+        .remove_workspace(&PathBuf::from(path))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn api_list_snapshots() -> Result<Vec<SnapshotInfo>, String> {
+    list_snapshots(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn api_rollback_snapshot(id: String) -> Result<usize, String> {
+    rollback_snapshot(&open_store()?, &id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -463,6 +539,14 @@ fn main() {
             run_doctor,
             get_agents,
             preview_diffs,
+            add_custom_target,
+            set_custom_target_enabled,
+            remove_custom_target,
+            list_workspaces,
+            add_workspace,
+            remove_workspace,
+            api_list_snapshots,
+            api_rollback_snapshot,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpecBox desktop app");

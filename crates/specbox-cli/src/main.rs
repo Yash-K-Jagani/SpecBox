@@ -1,3 +1,5 @@
+mod server;
+
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use colored::Colorize;
@@ -7,8 +9,8 @@ use std::path::PathBuf;
 
 use specbox_core::{
     backup_init, backup_pull, backup_push, doctor, import_from_targets, install_skill_from_git,
-    list_secret_keys, probe_mcp, remove_secret, set_secret, sync_all, McpServer, MemoryScope,
-    Profile, Store, TargetId,
+    list_secret_keys, list_snapshots, probe_mcp, remove_secret, rollback_snapshot, set_secret,
+    sync_all, McpServer, MemoryScope, Profile, Store, TargetId,
 };
 
 #[derive(Parser)]
@@ -93,6 +95,15 @@ enum Commands {
     },
     /// Launch the SpecBox desktop app
     Ui,
+    /// List saved pre-sync snapshots
+    Snapshots,
+    /// Rollback target configs to a saved snapshot ID
+    Rollback { id: String },
+    /// Start local SpecBox web server and UI (http://127.0.0.1:4040)
+    Serve {
+        #[arg(long, default_value_t = 4040)]
+        port: u16,
+    },
 }
 
 #[derive(Subcommand)]
@@ -367,7 +378,7 @@ fn main() -> Result<()> {
                 println!(
                     "  {} {:<15} mcps: {} ({}), skills: {} synced / {} removed, instructions: {}",
                     "•".cyan(),
-                    t.target.display_name(),
+                    t.target,
                     t.mcp_count,
                     mcp_status,
                     t.skills_synced,
@@ -785,6 +796,32 @@ fn main() -> Result<()> {
                 .spawn()
                 .context("failed to launch `specbox-app` (install with `cargo install --path crates/specbox-app`)")?;
             println!("{} Launched SpecBox desktop app", "✓".green());
+        }
+        Commands::Snapshots => {
+            let store = resolve_store(cli.root, false)?;
+            let snaps = list_snapshots(&store)?;
+            if snaps.is_empty() {
+                println!("No snapshots saved yet.");
+            } else {
+                for s in snaps {
+                    println!(
+                        "  {}  profile: {:<12} files: {}  ({})",
+                        s.id.cyan(),
+                        s.profile_name,
+                        s.file_count,
+                        s.created_at
+                    );
+                }
+            }
+        }
+        Commands::Rollback { id } => {
+            let store = resolve_store(cli.root, false)?;
+            let count = rollback_snapshot(&store, &id)?;
+            println!("{} Rolled back {} file(s) from snapshot '{}'", "✓".green(), count, id);
+        }
+        Commands::Serve { port } => {
+            let rt = tokio::runtime::Runtime::new()?;
+            rt.block_on(server::run_server(cli.root, port))?;
         }
     }
 

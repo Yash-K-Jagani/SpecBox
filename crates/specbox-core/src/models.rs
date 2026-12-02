@@ -102,6 +102,33 @@ pub enum SkillSyncMode {
     Copy,
 }
 
+/// Format used by a target client for its MCP server configuration.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum McpConfigFormat {
+    /// JSON file with top-level `"mcpServers"`
+    #[default]
+    StandardJson,
+    /// OpenCode JSON file with top-level `"mcp"`
+    OpenCodeJson,
+    /// Codex TOML file with `[mcp_servers.<name>]`
+    CodexToml,
+}
+
+/// User-defined custom AI agent adapter in `specbox.toml`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomTarget {
+    pub id: String,
+    pub display_name: String,
+    pub mcp_config_path: PathBuf,
+    #[serde(default)]
+    pub mcp_format: McpConfigFormat,
+    pub skills_dir: Option<PathBuf>,
+    pub instructions_file: Option<PathBuf>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
 /// Global SpecBox configuration (`~/.specbox/specbox.toml`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GlobalConfig {
@@ -114,6 +141,12 @@ pub struct GlobalConfig {
     /// Optional per-target config path overrides.
     #[serde(default)]
     pub target_overrides: BTreeMap<TargetId, TargetPathOverride>,
+    /// User-defined custom agent adapters.
+    #[serde(default)]
+    pub custom_targets: Vec<CustomTarget>,
+    /// Pinned project workspace directories.
+    #[serde(default)]
+    pub workspaces: Vec<PathBuf>,
 }
 
 impl Default for GlobalConfig {
@@ -123,6 +156,8 @@ impl Default for GlobalConfig {
             targets: default_targets(),
             skill_sync_mode: SkillSyncMode::default(),
             target_overrides: BTreeMap::new(),
+            custom_targets: Vec::new(),
+            workspaces: Vec::new(),
         }
     }
 }

@@ -8,6 +8,7 @@ import type {
   Profile,
   RuleEntry,
   SkillEntry,
+  SnapshotInfo,
   StatusDto,
   SyncReportDto,
   TargetId,
@@ -15,7 +16,7 @@ import type {
 
 declare global {
   interface Window {
-    __TAURI__: {
+    __TAURI__?: {
       core: {
         invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
       };
@@ -23,15 +24,62 @@ declare global {
   }
 }
 
-const invoke = <T>(cmd: string, args: Record<string, unknown> = {}) =>
-  window.__TAURI__.core.invoke<T>(cmd, args);
+async function invoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  if (window.__TAURI__?.core?.invoke) {
+    return window.__TAURI__.core.invoke<T>(cmd, args);
+  }
+  const route = cmd === "api_list_snapshots"
+    ? "list_snapshots"
+    : cmd === "api_rollback_snapshot"
+      ? "rollback_snapshot"
+      : cmd;
+  const res = await fetch(`/api/${route}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(args),
+  });
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+  return res.json() as Promise<T>;
+}
 
 export const api = {
   initStore: () => invoke<StatusDto>("init_store"),
-  getStatus: () => invoke<StatusDto>("get_status"),
+  getStatus: (workspace: string | null = null) =>
+    invoke<StatusDto>("get_status", { workspace }),
   getAgents: () => invoke<AgentStatus[]>("get_agents"),
   setTargetEnabled: (target: TargetId, enabled: boolean) =>
     invoke<void>("set_target_enabled", { target, enabled }),
+  addCustomTarget: (payload: {
+    id: string;
+    displayName: string;
+    mcpConfigPath: string;
+    mcpFormat: "standard-json" | "opencode-json" | "codex-toml";
+    skillsDir: string | null;
+    instructionsFile: string | null;
+  }) =>
+    invoke<void>("add_custom_target", {
+      id: payload.id,
+      displayName: payload.displayName,
+      display_name: payload.displayName,
+      mcpConfigPath: payload.mcpConfigPath,
+      mcp_config_path: payload.mcpConfigPath,
+      mcpFormat: payload.mcpFormat,
+      mcp_format: payload.mcpFormat,
+      skillsDir: payload.skillsDir,
+      skills_dir: payload.skillsDir,
+      instructionsFile: payload.instructionsFile,
+      instructions_file: payload.instructionsFile,
+    }),
+  setCustomTargetEnabled: (id: string, enabled: boolean) =>
+    invoke<void>("set_custom_target_enabled", { id, enabled }),
+  removeCustomTarget: (id: string) =>
+    invoke<void>("remove_custom_target", { id }),
+
+  listWorkspaces: () => invoke<string[]>("list_workspaces"),
+  addWorkspace: (path: string) => invoke<void>("add_workspace", { path }),
+  removeWorkspace: (path: string) => invoke<void>("remove_workspace", { path }),
 
   listMcps: () => invoke<Record<string, McpServer>>("list_mcps"),
   upsertMcp: (payload: {
@@ -91,8 +139,13 @@ export const api = {
     invoke<void>("save_secret", { key, value }),
   deleteSecret: (key: string) => invoke<void>("delete_secret", { key }),
 
-  syncNow: (dryRun: boolean) => invoke<SyncReportDto>("sync_now", { dryRun }),
-  previewDiffs: () => invoke<FileDiff[]>("preview_diffs"),
+  syncNow: (dryRun: boolean, workspace: string | null = null) =>
+    invoke<SyncReportDto>("sync_now", { dryRun, workspace }),
+  previewDiffs: (workspace: string | null = null) =>
+    invoke<FileDiff[]>("preview_diffs", { workspace }),
+  listSnapshots: () => invoke<SnapshotInfo[]>("api_list_snapshots"),
+  rollbackSnapshot: (id: string) =>
+    invoke<number>("api_rollback_snapshot", { id }),
   importTargets: () =>
     invoke<{ imported_mcps: number; imported_skills: number; skipped_existing: number }>(
       "import_targets"

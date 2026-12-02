@@ -1,7 +1,8 @@
 use chrono::Utc;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::adapters::{
     preview_managed_markdown_block, preview_target_mcps, read_target_mcps,
@@ -14,9 +15,9 @@ use crate::models::{
 use crate::secrets::{get_secret, resolve_mcp_secrets};
 use crate::store::{copy_dir_recursive, Store};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct TargetSyncSummary {
-    pub target: TargetId,
+    pub target: String,
     pub mcp_changed: bool,
     pub mcp_count: usize,
     pub skills_synced: usize,
@@ -24,21 +25,22 @@ pub struct TargetSyncSummary {
     pub instructions_changed: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SyncReport {
     pub profile_name: String,
     pub dry_run: bool,
+    pub snapshot_id: Option<String>,
     pub targets: Vec<TargetSyncSummary>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct ImportReport {
-    pub imported_mcps: Vec<(String, TargetId)>,
-    pub imported_skills: Vec<(String, TargetId)>,
+    pub imported_mcps: Vec<(String, String)>,
+    pub imported_skills: Vec<(String, String)>,
     pub skipped_existing: usize,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct FileDiff {
     pub target: String,
     pub kind: String,
@@ -48,11 +50,12 @@ pub struct FileDiff {
     pub changed: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct AgentStatus {
-    pub id: TargetId,
+    pub id: String,
     pub slug: String,
     pub display_name: String,
+    pub is_custom: bool,
     pub enabled: bool,
     pub detected: bool,
     pub cli_installed: Option<bool>,
@@ -60,6 +63,29 @@ pub struct AgentStatus {
     pub skills_dir: Option<String>,
     pub instructions_file: Option<String>,
     pub current_mcp_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SnapshotFileEntry {
+    pub original_path: PathBuf,
+    pub backup_rel_path: Option<String>,
+    pub existed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SnapshotManifest {
+    pub id: String,
+    pub created_at: String,
+    pub profile_name: String,
+    pub files: Vec<SnapshotFileEntry>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SnapshotInfo {
+    pub id: String,
+    pub created_at: String,
+    pub profile_name: String,
+    pub file_count: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -88,40 +114,52 @@ pub fn sync_all(
         _ => cfg.targets.clone(),
     };
 
+    let mut specs: Vec<(Option<TargetId>, TargetSpec)> = Vec::new();
+    for target_id in targets {
+        specs.push((Some(target_id), TargetSpec::resolve(target_id, home_dir, &cfg)?));
+    }
+    if targets_filter.is_none() {
+        for custom in &cfg.custom_targets {
+            if custom.enabled {
+                specs.push((None, TargetSpec::from_custom(custom)));
+            }
+        }
+    }
+
+    let snapshot_id = if !dry_run && !specs.is_empty() {
+        Some(create_snapshot(store, &bundle.profile_name, &specs)?)
+    } else {
+        None
+    };
+
     let mut summaries = Vec::new();
 
-    for target_id in targets {
-        let spec = TargetSpec::resolve(target_id, home_dir, &cfg)?;
-
-        // 1. MCPs
+    for (maybe_builtin, spec) in specs {
         let desired_mcps: BTreeMap<String, McpServer> = bundle
             .mcps
             .iter()
-            .filter(|(_, srv)| {
-                srv.targets
-                    .as_ref()
-                    .map_or(true, |list| list.contains(&target_id))
+            .filter(|(_, srv)| match (&srv.targets, maybe_builtin) {
+                (Some(list), Some(tid)) => list.contains(&tid),
+                (Some(_), None) => false,
+                (None, _) => true,
             })
             .map(|(k, v)| (k.clone(), resolve_mcp_secrets(v)))
             .collect();
 
-        let prev_mcps = state
-            .managed_mcps
-            .get(&target_id)
-            .cloned()
+        let prev_mcps = maybe_builtin
+            .and_then(|tid| state.managed_mcps.get(&tid).cloned())
             .unwrap_or_default();
         let mcp_changed = write_target_mcps(&spec, &desired_mcps, &prev_mcps, dry_run)?;
         if !dry_run {
-            state
-                .managed_mcps
-                .insert(target_id, desired_mcps.keys().cloned().collect());
+            if let Some(tid) = maybe_builtin {
+                state
+                    .managed_mcps
+                    .insert(tid, desired_mcps.keys().cloned().collect());
+            }
         }
 
-        // 2. Skills
-        let prev_skills = state
-            .managed_skills
-            .get(&target_id)
-            .cloned()
+        let prev_skills = maybe_builtin
+            .and_then(|tid| state.managed_skills.get(&tid).cloned())
             .unwrap_or_default();
         let (skills_synced, skills_removed) = if let Some(skills_dir) = &spec.skills_dir {
             sync_skills_dir(
@@ -135,13 +173,14 @@ pub fn sync_all(
             (0, 0)
         };
         if !dry_run {
-            state.managed_skills.insert(
-                target_id,
-                bundle.skills.iter().map(|s| s.name.clone()).collect(),
-            );
+            if let Some(tid) = maybe_builtin {
+                state.managed_skills.insert(
+                    tid,
+                    bundle.skills.iter().map(|s| s.name.clone()).collect(),
+                );
+            }
         }
 
-        // 3. Rules & Memory (managed markdown block)
         let instructions_changed = if let Some(instr_path) = &spec.instructions_file {
             write_managed_markdown_block(instr_path, &markdown_block, dry_run)?
         } else {
@@ -149,7 +188,7 @@ pub fn sync_all(
         };
 
         summaries.push(TargetSyncSummary {
-            target: target_id,
+            target: spec.display_name,
             mcp_changed,
             mcp_count: desired_mcps.len(),
             skills_synced,
@@ -166,6 +205,7 @@ pub fn sync_all(
     Ok(SyncReport {
         profile_name: bundle.profile_name,
         dry_run,
+        snapshot_id,
         targets: summaries,
     })
 }
@@ -195,7 +235,7 @@ pub fn import_from_targets(store: &Store, home_dir: &Path) -> Result<ImportRepor
                     report.skipped_existing += 1;
                 } else {
                     existing_mcps.servers.insert(name.clone(), srv);
-                    report.imported_mcps.push((name, target_id));
+                    report.imported_mcps.push((name, target_id.as_str().to_string()));
                 }
             }
         }
@@ -219,7 +259,7 @@ pub fn import_from_targets(store: &Store, home_dir: &Path) -> Result<ImportRepor
                         {
                             report.skipped_existing += 1;
                         } else if store.add_skill_from_dir(name, &path).is_ok() {
-                            report.imported_skills.push((name.to_string(), target_id));
+                            report.imported_skills.push((name.to_string(), target_id.as_str().to_string()));
                         }
                     }
                 }
@@ -322,12 +362,31 @@ pub fn inspect_agents(store: &Store, home_dir: &Path) -> Result<Vec<AgentStatus>
         let cli_installed = cli_bin.map(command_exists);
 
         out.push(AgentStatus {
-            id,
+            id: id.as_str().to_string(),
             slug: id.as_str().to_string(),
             display_name: id.display_name().to_string(),
+            is_custom: false,
             enabled: cfg.targets.contains(&id),
             detected: spec.is_detected(),
             cli_installed,
+            mcp_config_path: spec.mcp_config_path.display().to_string(),
+            skills_dir: spec.skills_dir.map(|p| p.display().to_string()),
+            instructions_file: spec.instructions_file.map(|p| p.display().to_string()),
+            current_mcp_count,
+        });
+    }
+
+    for custom in &cfg.custom_targets {
+        let spec = TargetSpec::from_custom(custom);
+        let current_mcp_count = read_target_mcps(&spec).map(|m| m.len()).unwrap_or(0);
+        out.push(AgentStatus {
+            id: custom.id.clone(),
+            slug: custom.id.clone(),
+            display_name: custom.display_name.clone(),
+            is_custom: true,
+            enabled: custom.enabled,
+            detected: spec.is_detected(),
+            cli_installed: None,
             mcp_config_path: spec.mcp_config_path.display().to_string(),
             skills_dir: spec.skills_dir.map(|p| p.display().to_string()),
             instructions_file: spec.instructions_file.map(|p| p.display().to_string()),
@@ -382,7 +441,41 @@ pub fn preview_sync_diffs(
             let (before, after, changed) =
                 preview_managed_markdown_block(instr_path, &markdown_block)?;
             diffs.push(FileDiff {
-                target: target_id.display_name().to_string(),
+                target: spec.display_name.clone(),
+                kind: "Rules & Memory".to_string(),
+                path: instr_path.display().to_string(),
+                before,
+                after,
+                changed,
+            });
+        }
+    }
+
+    for custom in &cfg.custom_targets {
+        if !custom.enabled {
+            continue;
+        }
+        let spec = TargetSpec::from_custom(custom);
+        let desired_mcps: BTreeMap<String, McpServer> = bundle
+            .mcps
+            .iter()
+            .filter(|(_, srv)| srv.targets.is_none())
+            .map(|(k, v)| (k.clone(), resolve_mcp_secrets(v)))
+            .collect();
+        let (before, after, changed) = preview_target_mcps(&spec, &desired_mcps, &[])?;
+        diffs.push(FileDiff {
+            target: spec.display_name.clone(),
+            kind: "MCP Config".to_string(),
+            path: spec.mcp_config_path.display().to_string(),
+            before,
+            after,
+            changed,
+        });
+        if let Some(instr_path) = &spec.instructions_file {
+            let (before, after, changed) =
+                preview_managed_markdown_block(instr_path, &markdown_block)?;
+            diffs.push(FileDiff {
+                target: spec.display_name.clone(),
                 kind: "Rules & Memory".to_string(),
                 path: instr_path.display().to_string(),
                 before,
@@ -393,6 +486,116 @@ pub fn preview_sync_diffs(
     }
 
     Ok(diffs)
+}
+
+fn create_snapshot(
+    store: &Store,
+    profile_name: &str,
+    specs: &[(Option<TargetId>, TargetSpec)],
+) -> Result<String> {
+    let id = Utc::now().format("%Y%m%d-%H%M%S-%3f").to_string();
+    let snap_dir = store.root().join("snapshots").join(&id);
+    fs::create_dir_all(&snap_dir)?;
+
+    let mut files = Vec::new();
+    let mut counter = 0usize;
+
+    for (_, spec) in specs {
+        let mut paths = vec![spec.mcp_config_path.clone()];
+        if let Some(instr) = &spec.instructions_file {
+            paths.push(instr.clone());
+        }
+        for orig in paths {
+            counter += 1;
+            if orig.exists() {
+                let rel = format!("file-{counter}.bak");
+                fs::copy(&orig, snap_dir.join(&rel))?;
+                files.push(SnapshotFileEntry {
+                    original_path: orig,
+                    backup_rel_path: Some(rel),
+                    existed: true,
+                });
+            } else {
+                files.push(SnapshotFileEntry {
+                    original_path: orig,
+                    backup_rel_path: None,
+                    existed: false,
+                });
+            }
+        }
+    }
+
+    let manifest = SnapshotManifest {
+        id: id.clone(),
+        created_at: Utc::now().to_rfc3339(),
+        profile_name: profile_name.to_string(),
+        files,
+    };
+    fs::write(
+        snap_dir.join("manifest.json"),
+        serde_json::to_string_pretty(&manifest)?,
+    )?;
+    Ok(id)
+}
+
+/// Lists all saved sync snapshots in newest-first order.
+pub fn list_snapshots(store: &Store) -> Result<Vec<SnapshotInfo>> {
+    let dir = store.root().join("snapshots");
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let manifest_path = entry.path().join("manifest.json");
+        if !manifest_path.exists() {
+            continue;
+        }
+        let raw = fs::read_to_string(manifest_path)?;
+        if let Ok(m) = serde_json::from_str::<SnapshotManifest>(&raw) {
+            out.push(SnapshotInfo {
+                id: m.id,
+                created_at: m.created_at,
+                profile_name: m.profile_name,
+                file_count: m.files.len(),
+            });
+        }
+    }
+    out.sort_by(|a, b| b.id.cmp(&a.id));
+    Ok(out)
+}
+
+/// Restores target files from snapshot `id`, returning the number of restored/removed files.
+pub fn rollback_snapshot(store: &Store, id: &str) -> Result<usize> {
+    let snap_dir = store.root().join("snapshots").join(id);
+    let manifest_path = snap_dir.join("manifest.json");
+    if !manifest_path.exists() {
+        return Err(crate::error::SpecBoxError::NotFound(format!(
+            "snapshot '{id}'"
+        )));
+    }
+    let manifest: SnapshotManifest = serde_json::from_str(&fs::read_to_string(manifest_path)?)?;
+    let mut restored = 0usize;
+
+    for entry in manifest.files {
+        if entry.existed {
+            if let Some(rel) = entry.backup_rel_path {
+                let src = snap_dir.join(rel);
+                if src.exists() {
+                    if let Some(parent) = entry.original_path.parent() {
+                        fs::create_dir_all(parent)?;
+                    }
+                    fs::copy(src, &entry.original_path)?;
+                    restored += 1;
+                }
+            }
+        } else if entry.original_path.exists() {
+            fs::remove_file(&entry.original_path)?;
+            restored += 1;
+        }
+    }
+
+    Ok(restored)
 }
 
 fn render_instructions_block(bundle: &ResolvedBundle) -> String {

@@ -78,9 +78,10 @@ export interface Profile {
 }
 
 export interface AgentStatus {
-  id: TargetId;
+  id: string;
   slug: string;
   display_name: string;
+  is_custom: boolean;
   enabled: boolean;
   detected: boolean;
   cli_installed?: boolean | null;
@@ -88,6 +89,13 @@ export interface AgentStatus {
   skills_dir?: string | null;
   instructions_file?: string | null;
   current_mcp_count: number;
+}
+
+export interface SnapshotInfo {
+  id: string;
+  created_at: string;
+  profile_name: string;
+  file_count: number;
 }
 
 export interface FileDiff {

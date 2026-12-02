@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{Result, SpecBoxError};
 use crate::models::{
-    GlobalConfig, McpRegistry, McpServer, MemoryEntry, MemoryScope, MemoryStore, Profile,
-    ProjectConfig, ResolvedBundle, RuleEntry, SkillEntry, SyncState,
+    CustomTarget, GlobalConfig, McpRegistry, McpServer, MemoryEntry, MemoryScope, MemoryStore,
+    Profile, ProjectConfig, ResolvedBundle, RuleEntry, SkillEntry, SyncState,
 };
 
 /// Manages the canonical `~/.specbox/` directory and its configuration files.
@@ -113,6 +113,66 @@ impl Store {
         let raw = toml::to_string_pretty(cfg)?;
         fs::write(self.config_path(), raw)?;
         Ok(())
+    }
+
+    // --- Workspaces & Custom Targets ---
+
+    pub fn list_workspaces(&self) -> Result<Vec<PathBuf>> {
+        Ok(self.load_config()?.workspaces)
+    }
+
+    pub fn add_workspace(&self, path: PathBuf) -> Result<()> {
+        if !path.is_dir() {
+            return Err(SpecBoxError::InvalidConfig(format!(
+                "workspace '{}' is not a directory",
+                path.display()
+            )));
+        }
+        let mut cfg = self.load_config()?;
+        if !cfg.workspaces.contains(&path) {
+            cfg.workspaces.push(path);
+            self.save_config(&cfg)?;
+        }
+        Ok(())
+    }
+
+    pub fn remove_workspace(&self, path: &Path) -> Result<()> {
+        let mut cfg = self.load_config()?;
+        cfg.workspaces.retain(|w| w != path);
+        self.save_config(&cfg)
+    }
+
+    pub fn add_custom_target(&self, custom: CustomTarget) -> Result<()> {
+        let mut cfg = self.load_config()?;
+        if cfg.custom_targets.iter().any(|c| c.id == custom.id) {
+            return Err(SpecBoxError::AlreadyExists(format!(
+                "custom target '{}'",
+                custom.id
+            )));
+        }
+        cfg.custom_targets.push(custom);
+        self.save_config(&cfg)
+    }
+
+    pub fn set_custom_target_enabled(&self, id: &str, enabled: bool) -> Result<()> {
+        let mut cfg = self.load_config()?;
+        let t = cfg
+            .custom_targets
+            .iter_mut()
+            .find(|c| c.id == id)
+            .ok_or_else(|| SpecBoxError::NotFound(format!("custom target '{id}'")))?;
+        t.enabled = enabled;
+        self.save_config(&cfg)
+    }
+
+    pub fn remove_custom_target(&self, id: &str) -> Result<()> {
+        let mut cfg = self.load_config()?;
+        let before = cfg.custom_targets.len();
+        cfg.custom_targets.retain(|c| c.id != id);
+        if cfg.custom_targets.len() == before {
+            return Err(SpecBoxError::NotFound(format!("custom target '{id}'")));
+        }
+        self.save_config(&cfg)
     }
 
     // --- Sync State ---

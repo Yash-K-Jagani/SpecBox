@@ -8,11 +8,14 @@ import {
   Download,
   Eye,
   FileText,
+  FolderGit2,
+  History,
   KeyRound,
   Layers,
   Play,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Sliders,
   Sparkles,
@@ -33,6 +36,7 @@ import type {
   Profile,
   RuleEntry,
   SkillEntry,
+  SnapshotInfo,
   StatusDto,
   TargetId,
 } from "./types";
@@ -46,6 +50,7 @@ type TabId =
   | "memory"
   | "profiles"
   | "secrets"
+  | "snapshots"
   | "doctor";
 
 const NAV_ITEMS: { id: TabId; label: string; icon: React.ReactNode }[] = [
@@ -57,6 +62,7 @@ const NAV_ITEMS: { id: TabId; label: string; icon: React.ReactNode }[] = [
   { id: "memory", label: "Memory", icon: <Brain className="w-4 h-4" /> },
   { id: "profiles", label: "Profiles", icon: <Sliders className="w-4 h-4" /> },
   { id: "secrets", label: "Secrets", icon: <KeyRound className="w-4 h-4" /> },
+  { id: "snapshots", label: "Snapshots", icon: <History className="w-4 h-4" /> },
   { id: "doctor", label: "Doctor", icon: <Stethoscope className="w-4 h-4" /> },
 ];
 
@@ -71,7 +77,19 @@ export default function App() {
   const [memories, setMemories] = useState<MemoryEntry[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [secrets, setSecrets] = useState<string[]>([]);
+  const [snapshots, setSnapshots] = useState<SnapshotInfo[]>([]);
+  const [workspaces, setWorkspaces] = useState<string[]>([]);
+  const [activeWorkspace, setActiveWorkspace] = useState<string | null>(null);
+  const [newWorkspacePath, setNewWorkspacePath] = useState("");
   const [doctorChecks, setDoctorChecks] = useState<DoctorDto[]>([]);
+
+  // Custom target form
+  const [ctId, setCtId] = useState("");
+  const [ctName, setCtName] = useState("");
+  const [ctPath, setCtPath] = useState("");
+  const [ctFormat, setCtFormat] = useState<"standard-json" | "opencode-json" | "codex-toml">("standard-json");
+  const [ctSkills, setCtSkills] = useState("");
+  const [ctInstr, setCtInstr] = useState("");
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [diffOpen, setDiffOpen] = useState(false);
@@ -115,10 +133,10 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     try {
-      const s = await api.getStatus();
+      const s = await api.getStatus(activeWorkspace);
       setStatus(s);
       if (!s.initialized) return;
-      const [ag, m, sk, ru, me, pr, se] = await Promise.all([
+      const [ag, m, sk, ru, me, pr, se, sn, ws] = await Promise.all([
         api.getAgents(),
         api.listMcps(),
         api.listSkills(),
@@ -126,6 +144,8 @@ export default function App() {
         api.listMemories(),
         api.listProfiles(),
         api.listSecrets(),
+        api.listSnapshots(),
+        api.listWorkspaces(),
       ]);
       setAgents(ag);
       setMcps(m);
@@ -134,10 +154,12 @@ export default function App() {
       setMemories(me);
       setProfiles(pr);
       setSecrets(se);
+      setSnapshots(sn);
+      setWorkspaces(ws);
     } catch (e) {
       notify(String(e));
     }
-  }, [notify]);
+  }, [notify, activeWorkspace]);
 
   useEffect(() => {
     refresh();
@@ -175,24 +197,24 @@ export default function App() {
 
   const handleSync = useCallback(async () => {
     try {
-      const res = await api.syncNow(false);
+      const res = await api.syncNow(false, activeWorkspace);
       notify(`Synced profile '${res.profile_name}' across ${res.targets.length} agent(s)`);
       setDiffOpen(false);
       refresh();
     } catch (e) {
       notify(String(e));
     }
-  }, [notify, refresh]);
+  }, [notify, refresh, activeWorkspace]);
 
   const handlePreviewDiff = useCallback(async () => {
     try {
-      const d = await api.previewDiffs();
+      const d = await api.previewDiffs(activeWorkspace);
       setDiffs(d);
       setDiffOpen(true);
     } catch (e) {
       notify(String(e));
     }
-  }, [notify]);
+  }, [notify, activeWorkspace]);
 
   const handleImport = useCallback(async () => {
     try {
@@ -232,7 +254,7 @@ export default function App() {
   const toggleMcpTarget = async (mcpKey: string, target: TargetId) => {
     const srv = mcps[mcpKey];
     if (!srv) return;
-    const allTargets = agents.map((a) => a.id);
+    const allTargets = agents.filter((a) => !a.is_custom).map((a) => a.id as TargetId);
     const current = srv.targets ?? allTargets;
     const next = current.includes(target)
       ? current.filter((t) => t !== target)
@@ -342,6 +364,21 @@ export default function App() {
             )}
           </div>
           <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 bg-zinc-950 border border-zinc-800 rounded-lg px-2 py-1">
+              <FolderGit2 className="w-3.5 h-3.5 text-zinc-400" />
+              <select
+                value={activeWorkspace ?? ""}
+                onChange={(e) => setActiveWorkspace(e.target.value || null)}
+                className="bg-transparent text-xs text-zinc-200 focus:outline-none cursor-pointer max-w-48"
+              >
+                <option value="" className="bg-zinc-900">Global (~/.specbox)</option>
+                {workspaces.map((w) => (
+                  <option key={w} value={w} className="bg-zinc-900">
+                    {w}
+                  </option>
+                ))}
+              </select>
+            </div>
             <button
               onClick={handlePreviewDiff}
               className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
@@ -383,6 +420,60 @@ export default function App() {
                 ))}
               </div>
 
+              <div className="p-5 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-3">
+                <div className="text-sm font-semibold">Pinned Project Workspaces</div>
+                <div className="flex gap-2">
+                  <input
+                    value={newWorkspacePath}
+                    onChange={(e) => setNewWorkspacePath(e.target.value)}
+                    placeholder="Project folder path (e.g. D:\MyProject)"
+                    className="px-3 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs flex-1"
+                  />
+                  <button
+                    onClick={async () => {
+                      if (!newWorkspacePath.trim()) return;
+                      await api.addWorkspace(newWorkspacePath.trim());
+                      setActiveWorkspace(newWorkspacePath.trim());
+                      setNewWorkspacePath("");
+                      notify("Pinned workspace");
+                      refresh();
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-sky-500 text-zinc-950 text-xs font-semibold cursor-pointer"
+                  >
+                    Pin Workspace
+                  </button>
+                </div>
+                {workspaces.length > 0 && (
+                  <div className="space-y-1.5">
+                    {workspaces.map((w) => (
+                      <div
+                        key={w}
+                        className="flex items-center justify-between px-3 py-2 rounded-lg bg-zinc-950 border border-zinc-800 text-xs font-mono"
+                      >
+                        <button
+                          onClick={() => setActiveWorkspace(w)}
+                          className={`text-left cursor-pointer ${
+                            activeWorkspace === w ? "text-sky-300 font-semibold" : "text-zinc-300"
+                          }`}
+                        >
+                          {w}
+                        </button>
+                        <button
+                          onClick={async () => {
+                            await api.removeWorkspace(w);
+                            if (activeWorkspace === w) setActiveWorkspace(null);
+                            refresh();
+                          }}
+                          className="text-rose-400 hover:text-rose-300 cursor-pointer"
+                        >
+                          Unpin
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <div className="p-5 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-2">
                 <div className="text-sm font-semibold">Control Plane Status</div>
                 <div className="text-xs text-zinc-400 font-mono">
@@ -399,56 +490,150 @@ export default function App() {
           )}
 
           {tab === "agents" && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {agents.map((a) => (
-                <div
-                  key={a.id}
-                  className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 flex flex-col justify-between gap-3"
-                >
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <div className="font-semibold text-sm flex items-center gap-2">
-                        {a.display_name}
-                        <span
-                          className={`text-[10px] px-2 py-0.5 rounded-full border ${
-                            a.detected
-                              ? "text-emerald-300 border-emerald-500/30 bg-emerald-500/10"
-                              : "text-zinc-400 border-zinc-700 bg-zinc-800"
-                          }`}
-                        >
-                          {a.detected ? "detected" : "not found"}
-                        </span>
-                        {a.cli_installed !== null && a.cli_installed !== undefined && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full border border-zinc-700 text-zinc-300">
-                            CLI: {a.cli_installed ? "installed" : "missing"}
+            <div className="space-y-4">
+              <div className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 space-y-2">
+                <div className="text-xs font-semibold text-zinc-300">Add Custom Agent Adapter</div>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    value={ctId}
+                    onChange={(e) => setCtId(e.target.value)}
+                    placeholder="ID (e.g. zed)"
+                    className="px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs w-28"
+                  />
+                  <input
+                    value={ctName}
+                    onChange={(e) => setCtName(e.target.value)}
+                    placeholder="Display Name (e.g. Zed AI)"
+                    className="px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs flex-1 min-w-32"
+                  />
+                  <input
+                    value={ctPath}
+                    onChange={(e) => setCtPath(e.target.value)}
+                    placeholder="MCP Config Path"
+                    className="px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs flex-1 min-w-44"
+                  />
+                  <select
+                    value={ctFormat}
+                    onChange={(e) => setCtFormat(e.target.value as typeof ctFormat)}
+                    className="px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs"
+                  >
+                    <option value="standard-json">Standard JSON (mcpServers)</option>
+                    <option value="opencode-json">OpenCode JSON (mcp)</option>
+                    <option value="codex-toml">Codex TOML (mcp_servers)</option>
+                  </select>
+                  <input
+                    value={ctSkills}
+                    onChange={(e) => setCtSkills(e.target.value)}
+                    placeholder="Skills Dir (opt)"
+                    className="px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs flex-1 min-w-32"
+                  />
+                  <input
+                    value={ctInstr}
+                    onChange={(e) => setCtInstr(e.target.value)}
+                    placeholder="Instructions MD (opt)"
+                    className="px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-zinc-800 text-xs flex-1 min-w-32"
+                  />
+                  <button
+                    onClick={async () => {
+                      if (!ctId.trim() || !ctName.trim() || !ctPath.trim()) {
+                        return notify("ID, Name, and MCP Config Path are required");
+                      }
+                      await api.addCustomTarget({
+                        id: ctId.trim(),
+                        displayName: ctName.trim(),
+                        mcpConfigPath: ctPath.trim(),
+                        mcpFormat: ctFormat,
+                        skillsDir: ctSkills.trim() || null,
+                        instructionsFile: ctInstr.trim() || null,
+                      });
+                      setCtId("");
+                      setCtName("");
+                      setCtPath("");
+                      setCtSkills("");
+                      setCtInstr("");
+                      notify("Added custom agent adapter");
+                      refresh();
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-sky-500 text-zinc-950 text-xs font-semibold cursor-pointer"
+                  >
+                    Add Agent
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {agents.map((a) => (
+                  <div
+                    key={a.id}
+                    className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 flex flex-col justify-between gap-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-semibold text-sm flex items-center gap-2 flex-wrap">
+                          {a.display_name}
+                          {a.is_custom && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full border border-sky-500/30 text-sky-300 bg-sky-500/10">
+                              custom
+                            </span>
+                          )}
+                          <span
+                            className={`text-[10px] px-2 py-0.5 rounded-full border ${
+                              a.detected
+                                ? "text-emerald-300 border-emerald-500/30 bg-emerald-500/10"
+                                : "text-zinc-400 border-zinc-700 bg-zinc-800"
+                            }`}
+                          >
+                            {a.detected ? "detected" : "not found"}
                           </span>
+                          {a.cli_installed !== null && a.cli_installed !== undefined && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full border border-zinc-700 text-zinc-300">
+                              CLI: {a.cli_installed ? "installed" : "missing"}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] font-mono text-zinc-500 mt-1.5 break-all">
+                          MCP: {a.mcp_config_path}
+                        </div>
+                        {a.instructions_file && (
+                          <div className="text-[11px] font-mono text-zinc-500 break-all">
+                            Rules: {a.instructions_file}
+                          </div>
                         )}
                       </div>
-                      <div className="text-[11px] font-mono text-zinc-500 mt-1.5 break-all">
-                        MCP: {a.mcp_config_path}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          onClick={async () => {
+                            if (a.is_custom) {
+                              await api.setCustomTargetEnabled(a.id, !a.enabled);
+                            } else {
+                              await api.setTargetEnabled(a.id as TargetId, !a.enabled);
+                            }
+                            refresh();
+                          }}
+                          className={`px-3 py-1 rounded-lg text-xs font-medium cursor-pointer ${
+                            a.enabled
+                              ? "bg-sky-500/15 text-sky-300 border border-sky-500/30"
+                              : "bg-zinc-800 text-zinc-400"
+                          }`}
+                        >
+                          {a.enabled ? "Enabled" : "Disabled"}
+                        </button>
+                        {a.is_custom && (
+                          <button
+                            onClick={async () => {
+                              await api.removeCustomTarget(a.id);
+                              refresh();
+                            }}
+                            className="p-1.5 rounded-lg hover:bg-rose-500/15 text-rose-400 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
-                      {a.instructions_file && (
-                        <div className="text-[11px] font-mono text-zinc-500 break-all">
-                          Rules: {a.instructions_file}
-                        </div>
-                      )}
                     </div>
-                    <button
-                      onClick={async () => {
-                        await api.setTargetEnabled(a.id, !a.enabled);
-                        refresh();
-                      }}
-                      className={`px-3 py-1 rounded-lg text-xs font-medium cursor-pointer ${
-                        a.enabled
-                          ? "bg-sky-500/15 text-sky-300 border border-sky-500/30"
-                          : "bg-zinc-800 text-zinc-400"
-                      }`}
-                    >
-                      {a.enabled ? "Enabled" : "Disabled"}
-                    </button>
                   </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           )}
 
@@ -613,7 +798,7 @@ export default function App() {
                     <thead>
                       <tr className="border-b border-zinc-800 text-zinc-400">
                         <th className="text-left p-3 font-medium">MCP Server</th>
-                        {agents.map((a) => (
+                        {agents.filter((a) => !a.is_custom).map((a) => (
                           <th key={a.id} className="p-3 font-medium text-center">
                             {a.display_name}
                           </th>
@@ -624,14 +809,14 @@ export default function App() {
                       {Object.entries(mcps).map(([name, srv]) => (
                         <tr key={name} className="hover:bg-zinc-900/60">
                           <td className="p-3 font-semibold">{name}</td>
-                          {agents.map((a) => {
-                            const active = !srv.targets || srv.targets.includes(a.id);
+                          {agents.filter((a) => !a.is_custom).map((a) => {
+                            const active = !srv.targets || srv.targets.includes(a.id as TargetId);
                             return (
                               <td key={a.id} className="p-3 text-center">
                                 <input
                                   type="checkbox"
                                   checked={active}
-                                  onChange={() => toggleMcpTarget(name, a.id)}
+                                  onChange={() => toggleMcpTarget(name, a.id as TargetId)}
                                   className="accent-sky-400 cursor-pointer"
                                 />
                               </td>
@@ -1100,6 +1285,42 @@ export default function App() {
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+
+          {tab === "snapshots" && (
+            <div className="space-y-2.5">
+              {snapshots.length === 0 ? (
+                <div className="p-8 text-center text-xs text-zinc-500 border border-zinc-800 rounded-xl">
+                  No sync snapshots yet. A snapshot is automatically saved before every Sync.
+                </div>
+              ) : (
+                snapshots.map((sn) => (
+                  <div
+                    key={sn.id}
+                    className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 flex items-center justify-between"
+                  >
+                    <div>
+                      <div className="text-sm font-semibold font-mono text-sky-300">
+                        {sn.id}
+                      </div>
+                      <div className="text-xs text-zinc-400 mt-0.5">
+                        Profile: {sn.profile_name} · {sn.file_count} file(s) · {sn.created_at}
+                      </div>
+                    </div>
+                    <button
+                      onClick={async () => {
+                        const restored = await api.rollbackSnapshot(sn.id);
+                        notify(`Rolled back ${restored} file(s) from snapshot '${sn.id}'`);
+                        refresh();
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" /> Rollback
+                    </button>
+                  </div>
+                ))
+              )}
             </div>
           )}
 

@@ -1,0 +1,473 @@
+use axum::{
+    extract::{Path, State},
+    http::{header, StatusCode},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use include_dir::{include_dir, Dir};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use specbox_core::{
+    doctor, import_from_targets, inspect_agents, install_skill_from_git, list_secret_keys,
+    list_snapshots, preview_sync_diffs, probe_mcp, remove_secret, rollback_snapshot, set_secret,
+    sync_all, CustomTarget, McpConfigFormat, McpServer, MemoryScope, Profile, Store, TargetId,
+};
+
+static FRONTEND_DIST: Dir = include_dir!("$CARGO_MANIFEST_DIR/../specbox-app/frontend/dist");
+
+#[derive(Clone)]
+struct AppState {
+    root: Option<PathBuf>,
+}
+
+impl AppState {
+    fn store_root(&self) -> Result<PathBuf, (StatusCode, String)> {
+        match &self.root {
+            Some(r) => Ok(r.clone()),
+            None => Store::default_root().map_err(err500),
+        }
+    }
+
+    fn open_store(&self) -> Result<Store, (StatusCode, String)> {
+        Store::open(self.store_root()?).map_err(err500)
+    }
+
+    fn home_dir(&self) -> Result<PathBuf, (StatusCode, String)> {
+        let root = Store::default_root().map_err(err500)?;
+        root.parent()
+            .map(|p| p.to_path_buf())
+            .ok_or_else(|| (StatusCode::INTERNAL_SERVER_ERROR, "No home dir".into()))
+    }
+}
+
+fn err500(e: impl ToString) -> (StatusCode, String) {
+    (StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+}
+
+pub async fn run_server(root: Option<PathBuf>, port: u16) -> anyhow::Result<()> {
+    let state = Arc::new(AppState { root });
+
+    let app = Router::new()
+        .route("/api/init_store", post(init_store))
+        .route("/api/get_status", post(get_status))
+        .route("/api/get_agents", post(get_agents))
+        .route("/api/set_target_enabled", post(set_target_enabled))
+        .route("/api/add_custom_target", post(add_custom_target))
+        .route("/api/set_custom_target_enabled", post(set_custom_target_enabled))
+        .route("/api/remove_custom_target", post(remove_custom_target))
+        .route("/api/list_workspaces", post(list_workspaces))
+        .route("/api/add_workspace", post(add_workspace))
+        .route("/api/remove_workspace", post(remove_workspace))
+        .route("/api/list_mcps", post(list_mcps))
+        .route("/api/upsert_mcp", post(upsert_mcp))
+        .route("/api/set_mcp_enabled", post(set_mcp_enabled))
+        .route("/api/set_mcp_targets", post(set_mcp_targets))
+        .route("/api/remove_mcp", post(remove_mcp))
+        .route("/api/check_mcp", post(check_mcp))
+        .route("/api/list_skills", post(list_skills))
+        .route("/api/set_skill_enabled", post(set_skill_enabled))
+        .route("/api/create_skill", post(create_skill))
+        .route("/api/remove_skill", post(remove_skill))
+        .route("/api/read_skill_content", post(read_skill_content))
+        .route("/api/write_skill_content", post(write_skill_content))
+        .route("/api/install_skill_git", post(install_skill_git))
+        .route("/api/list_rules", post(list_rules))
+        .route("/api/upsert_rule", post(upsert_rule))
+        .route("/api/set_rule_enabled", post(set_rule_enabled))
+        .route("/api/remove_rule", post(remove_rule))
+        .route("/api/list_memories", post(list_memories))
+        .route("/api/add_memory", post(add_memory))
+        .route("/api/remove_memory", post(remove_memory))
+        .route("/api/list_profiles", post(list_profiles))
+        .route("/api/set_active_profile", post(set_active_profile))
+        .route("/api/create_profile", post(create_profile))
+        .route("/api/update_profile", post(update_profile))
+        .route("/api/list_secrets", post(list_secrets))
+        .route("/api/save_secret", post(save_secret))
+        .route("/api/delete_secret", post(delete_secret))
+        .route("/api/sync_now", post(sync_now))
+        .route("/api/preview_diffs", post(preview_diffs))
+        .route("/api/list_snapshots", post(api_list_snapshots))
+        .route("/api/rollback_snapshot", post(api_rollback_snapshot))
+        .route("/api/import_targets", post(import_targets))
+        .route("/api/run_doctor", post(run_doctor))
+        .route("/", get(serve_index))
+        .route("/{*path}", get(serve_static))
+        .with_state(state);
+
+    let addr = format!("127.0.0.1:{port}");
+    println!("SpecBox web UI running at http://{addr}");
+    let listener = tokio::net::TcpListener::bind(&addr).await?;
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+async fn serve_index() -> Response {
+    serve_asset("index.html")
+}
+
+async fn serve_static(Path(path): Path<String>) -> Response {
+    serve_asset(path.trim_start_matches('/'))
+}
+
+fn serve_asset(path: &str) -> Response {
+    let file = FRONTEND_DIST
+        .get_file(path)
+        .or_else(|| FRONTEND_DIST.get_file("index.html"));
+    let Some(file) = file else {
+        return (StatusCode::NOT_FOUND, "Not found").into_response();
+    };
+    let mime = if path.ends_with(".js") {
+        "application/javascript"
+    } else if path.ends_with(".css") {
+        "text/css"
+    } else if path.ends_with(".svg") {
+        "image/svg+xml"
+    } else {
+        "text/html; charset=utf-8"
+    };
+    ([(header::CONTENT_TYPE, mime)], file.contents()).into_response()
+}
+
+#[derive(Deserialize, Default)]
+struct WorkspaceReq {
+    workspace: Option<String>,
+}
+
+#[derive(Serialize)]
+struct StatusDto {
+    initialized: bool,
+    store_path: String,
+    active_profile: String,
+    targets: Vec<TargetId>,
+    mcp_count: usize,
+    skill_count: usize,
+    rule_count: usize,
+    memory_count: usize,
+    last_sync: Option<String>,
+}
+
+async fn init_store(State(s): State<Arc<AppState>>) -> Result<Json<StatusDto>, (StatusCode, String)> {
+    Store::init(s.store_root()?).map_err(err500)?;
+    get_status(State(s), Json(WorkspaceReq::default())).await
+}
+
+async fn get_status(
+    State(s): State<Arc<AppState>>,
+    Json(req): Json<WorkspaceReq>,
+) -> Result<Json<StatusDto>, (StatusCode, String)> {
+    let root = s.store_root()?;
+    let Ok(store) = Store::open(root.clone()) else {
+        return Ok(Json(StatusDto {
+            initialized: false,
+            store_path: root.display().to_string(),
+            active_profile: "default".into(),
+            targets: vec![],
+            mcp_count: 0,
+            skill_count: 0,
+            rule_count: 0,
+            memory_count: 0,
+            last_sync: None,
+        }));
+    };
+    let cfg = store.load_config().map_err(err500)?;
+    let ws = req.workspace.map(PathBuf::from);
+    let bundle = store.resolve_bundle(ws.as_deref()).map_err(err500)?;
+    let state = store.load_state().map_err(err500)?;
+    Ok(Json(StatusDto {
+        initialized: true,
+        store_path: store.root().display().to_string(),
+        active_profile: bundle.profile_name,
+        targets: cfg.targets,
+        mcp_count: bundle.mcps.len(),
+        skill_count: bundle.skills.len(),
+        rule_count: bundle.rules.len(),
+        memory_count: bundle.memories.len(),
+        last_sync: state.last_sync.map(|t| t.to_rfc3339()),
+    }))
+}
+
+async fn get_agents(State(s): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let res = inspect_agents(&s.open_store()?, &s.home_dir()?).map_err(err500)?;
+    Ok(Json(serde_json::to_value(res).map_err(err500)?))
+}
+
+#[derive(Deserialize)]
+struct TargetToggleReq {
+    target: TargetId,
+    enabled: bool,
+}
+async fn set_target_enabled(State(s): State<Arc<AppState>>, Json(r): Json<TargetToggleReq>) -> Result<Json<()>, (StatusCode, String)> {
+    let store = s.open_store()?;
+    let mut cfg = store.load_config().map_err(err500)?;
+    if r.enabled {
+        if !cfg.targets.contains(&r.target) {
+            cfg.targets.push(r.target);
+        }
+    } else {
+        cfg.targets.retain(|t| *t != r.target);
+    }
+    store.save_config(&cfg).map_err(err500)?;
+    Ok(Json(()))
+}
+
+#[derive(Deserialize)]
+struct CustomTargetReq {
+    id: String,
+    display_name: String,
+    mcp_config_path: String,
+    mcp_format: McpConfigFormat,
+    skills_dir: Option<String>,
+    instructions_file: Option<String>,
+}
+async fn add_custom_target(State(s): State<Arc<AppState>>, Json(r): Json<CustomTargetReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?
+        .add_custom_target(CustomTarget {
+            id: r.id,
+            display_name: r.display_name,
+            mcp_config_path: PathBuf::from(r.mcp_config_path),
+            mcp_format: r.mcp_format,
+            skills_dir: r.skills_dir.filter(|x| !x.trim().is_empty()).map(PathBuf::from),
+            instructions_file: r.instructions_file.filter(|x| !x.trim().is_empty()).map(PathBuf::from),
+            enabled: true,
+        })
+        .map_err(err500)?;
+    Ok(Json(()))
+}
+
+#[derive(Deserialize)]
+struct CustomToggleReq { id: String, enabled: bool }
+async fn set_custom_target_enabled(State(s): State<Arc<AppState>>, Json(r): Json<CustomToggleReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.set_custom_target_enabled(&r.id, r.enabled).map_err(err500)?;
+    Ok(Json(()))
+}
+
+#[derive(Deserialize)]
+struct IdReq { id: String }
+async fn remove_custom_target(State(s): State<Arc<AppState>>, Json(r): Json<IdReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.remove_custom_target(&r.id).map_err(err500)?;
+    Ok(Json(()))
+}
+
+async fn list_workspaces(State(s): State<Arc<AppState>>) -> Result<Json<Vec<String>>, (StatusCode, String)> {
+    let ws = s.open_store()?.list_workspaces().map_err(err500)?;
+    Ok(Json(ws.into_iter().map(|p| p.display().to_string()).collect()))
+}
+
+#[derive(Deserialize)]
+struct PathReq { path: String }
+async fn add_workspace(State(s): State<Arc<AppState>>, Json(r): Json<PathReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.add_workspace(PathBuf::from(r.path)).map_err(err500)?;
+    Ok(Json(()))
+}
+async fn remove_workspace(State(s): State<Arc<AppState>>, Json(r): Json<PathReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.remove_workspace(&PathBuf::from(r.path)).map_err(err500)?;
+    Ok(Json(()))
+}
+
+async fn list_mcps(State(s): State<Arc<AppState>>) -> Result<Json<BTreeMap<String, McpServer>>, (StatusCode, String)> {
+    Ok(Json(s.open_store()?.load_mcps().map_err(err500)?.servers))
+}
+
+#[derive(Deserialize)]
+struct UpsertMcpReq {
+    name: String,
+    command: Option<String>,
+    args: Vec<String>,
+    url: Option<String>,
+    description: Option<String>,
+}
+async fn upsert_mcp(State(s): State<Arc<AppState>>, Json(r): Json<UpsertMcpReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?
+        .upsert_mcp(
+            &r.name,
+            McpServer {
+                enabled: true,
+                description: r.description,
+                command: r.command.filter(|x| !x.trim().is_empty()),
+                args: r.args,
+                env: BTreeMap::new(),
+                url: r.url.filter(|x| !x.trim().is_empty()),
+                headers: BTreeMap::new(),
+                targets: None,
+            },
+        )
+        .map_err(err500)?;
+    Ok(Json(()))
+}
+
+#[derive(Deserialize)]
+struct NameEnabledReq { name: String, enabled: bool }
+async fn set_mcp_enabled(State(s): State<Arc<AppState>>, Json(r): Json<NameEnabledReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.set_mcp_enabled(&r.name, r.enabled).map_err(err500)?;
+    Ok(Json(()))
+}
+
+#[derive(Deserialize)]
+struct McpTargetsReq { name: String, targets: Option<Vec<TargetId>> }
+async fn set_mcp_targets(State(s): State<Arc<AppState>>, Json(r): Json<McpTargetsReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.set_mcp_targets(&r.name, r.targets).map_err(err500)?;
+    Ok(Json(()))
+}
+
+#[derive(Deserialize)]
+struct NameReq { name: String }
+async fn remove_mcp(State(s): State<Arc<AppState>>, Json(r): Json<NameReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.remove_mcp(&r.name).map_err(err500)?;
+    Ok(Json(()))
+}
+
+async fn check_mcp(State(s): State<Arc<AppState>>, Json(r): Json<NameReq>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let reg = s.open_store()?.load_mcps().map_err(err500)?;
+    let srv = reg.servers.get(&r.name).ok_or_else(|| (StatusCode::NOT_FOUND, "not found".into()))?;
+    Ok(Json(serde_json::to_value(probe_mcp(&r.name, srv)).map_err(err500)?))
+}
+
+async fn list_skills(State(s): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    Ok(Json(serde_json::to_value(s.open_store()?.list_skills().map_err(err500)?).map_err(err500)?))
+}
+async fn set_skill_enabled(State(s): State<Arc<AppState>>, Json(r): Json<NameEnabledReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.set_skill_enabled(&r.name, r.enabled).map_err(err500)?;
+    Ok(Json(()))
+}
+#[derive(Deserialize)]
+struct CreateSkillReq { name: String, description: Option<String> }
+async fn create_skill(State(s): State<Arc<AppState>>, Json(r): Json<CreateSkillReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.create_skill_template(&r.name, r.description.as_deref()).map_err(err500)?;
+    Ok(Json(()))
+}
+async fn remove_skill(State(s): State<Arc<AppState>>, Json(r): Json<NameReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.remove_skill(&r.name).map_err(err500)?;
+    Ok(Json(()))
+}
+async fn read_skill_content(State(s): State<Arc<AppState>>, Json(r): Json<NameReq>) -> Result<Json<String>, (StatusCode, String)> {
+    Ok(Json(s.open_store()?.read_skill_content(&r.name).map_err(err500)?))
+}
+#[derive(Deserialize)]
+struct WriteContentReq { name: String, content: String }
+async fn write_skill_content(State(s): State<Arc<AppState>>, Json(r): Json<WriteContentReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.write_skill_content(&r.name, &r.content).map_err(err500)?;
+    Ok(Json(()))
+}
+#[derive(Deserialize)]
+struct InstallSkillGitReq { url: String, path: Option<String>, name: Option<String> }
+async fn install_skill_git(State(s): State<Arc<AppState>>, Json(r): Json<InstallSkillGitReq>) -> Result<Json<String>, (StatusCode, String)> {
+    let (name, _) = install_skill_from_git(&s.open_store()?, &r.url, r.path.as_deref(), r.name.as_deref()).map_err(err500)?;
+    Ok(Json(name))
+}
+
+async fn list_rules(State(s): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    Ok(Json(serde_json::to_value(s.open_store()?.list_rules().map_err(err500)?).map_err(err500)?))
+}
+async fn upsert_rule(State(s): State<Arc<AppState>>, Json(r): Json<WriteContentReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.upsert_rule(&r.name, &r.content).map_err(err500)?;
+    Ok(Json(()))
+}
+async fn set_rule_enabled(State(s): State<Arc<AppState>>, Json(r): Json<NameEnabledReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.set_rule_enabled(&r.name, r.enabled).map_err(err500)?;
+    Ok(Json(()))
+}
+async fn remove_rule(State(s): State<Arc<AppState>>, Json(r): Json<NameReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.remove_rule(&r.name).map_err(err500)?;
+    Ok(Json(()))
+}
+
+async fn list_memories(State(s): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    Ok(Json(serde_json::to_value(s.open_store()?.load_memories().map_err(err500)?.entries).map_err(err500)?))
+}
+#[derive(Deserialize)]
+struct AddMemReq { title: String, content: String, tags: Vec<String> }
+async fn add_memory(State(s): State<Arc<AppState>>, Json(r): Json<AddMemReq>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let entry = s.open_store()?.add_memory(r.title, r.content, MemoryScope::Global, None, r.tags).map_err(err500)?;
+    Ok(Json(serde_json::to_value(entry).map_err(err500)?))
+}
+async fn remove_memory(State(s): State<Arc<AppState>>, Json(r): Json<IdReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.remove_memory(&r.id).map_err(err500)?;
+    Ok(Json(()))
+}
+
+async fn list_profiles(State(s): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    Ok(Json(serde_json::to_value(s.open_store()?.list_profiles().map_err(err500)?).map_err(err500)?))
+}
+async fn set_active_profile(State(s): State<Arc<AppState>>, Json(r): Json<NameReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.set_active_profile(&r.name).map_err(err500)?;
+    Ok(Json(()))
+}
+async fn create_profile(State(s): State<Arc<AppState>>, Json(r): Json<CreateSkillReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.save_profile(&Profile { name: r.name, description: r.description, ..Default::default() }).map_err(err500)?;
+    Ok(Json(()))
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProfileReq {
+    name: String,
+    mcps: Option<Vec<String>>,
+    skills: Option<Vec<String>>,
+    rules: Option<Vec<String>>,
+    memory_tags: Option<Vec<String>>,
+}
+async fn update_profile(State(s): State<Arc<AppState>>, Json(r): Json<UpdateProfileReq>) -> Result<Json<()>, (StatusCode, String)> {
+    let store = s.open_store()?;
+    let mut p = store.load_profile(&r.name).map_err(err500)?;
+    p.mcps = r.mcps;
+    p.skills = r.skills;
+    p.rules = r.rules;
+    p.memory_tags = r.memory_tags;
+    store.save_profile(&p).map_err(err500)?;
+    Ok(Json(()))
+}
+
+async fn list_secrets(State(s): State<Arc<AppState>>) -> Result<Json<Vec<String>>, (StatusCode, String)> {
+    Ok(Json(list_secret_keys(&s.open_store()?).map_err(err500)?))
+}
+#[derive(Deserialize)]
+struct SaveSecretReq { key: String, value: String }
+async fn save_secret(State(s): State<Arc<AppState>>, Json(r): Json<SaveSecretReq>) -> Result<Json<()>, (StatusCode, String)> {
+    set_secret(&s.open_store()?, &r.key, &r.value).map_err(err500)?;
+    Ok(Json(()))
+}
+#[derive(Deserialize)]
+struct KeyReq { key: String }
+async fn delete_secret(State(s): State<Arc<AppState>>, Json(r): Json<KeyReq>) -> Result<Json<()>, (StatusCode, String)> {
+    remove_secret(&s.open_store()?, &r.key).map_err(err500)?;
+    Ok(Json(()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SyncReq {
+    dry_run: bool,
+    workspace: Option<String>,
+}
+async fn sync_now(State(s): State<Arc<AppState>>, Json(r): Json<SyncReq>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let ws = r.workspace.map(PathBuf::from);
+    let rep = sync_all(&s.open_store()?, &s.home_dir()?, ws.as_deref(), r.dry_run, None).map_err(err500)?;
+    Ok(Json(serde_json::to_value(rep).map_err(err500)?))
+}
+async fn preview_diffs(State(s): State<Arc<AppState>>, Json(r): Json<WorkspaceReq>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let ws = r.workspace.map(PathBuf::from);
+    let d = preview_sync_diffs(&s.open_store()?, &s.home_dir()?, ws.as_deref()).map_err(err500)?;
+    Ok(Json(serde_json::to_value(d).map_err(err500)?))
+}
+async fn api_list_snapshots(State(s): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    Ok(Json(serde_json::to_value(list_snapshots(&s.open_store()?).map_err(err500)?).map_err(err500)?))
+}
+async fn api_rollback_snapshot(State(s): State<Arc<AppState>>, Json(r): Json<IdReq>) -> Result<Json<usize>, (StatusCode, String)> {
+    Ok(Json(rollback_snapshot(&s.open_store()?, &r.id).map_err(err500)?))
+}
+#[derive(Serialize)]
+struct ImportDto { imported_mcps: usize, imported_skills: usize, skipped_existing: usize }
+async fn import_targets(State(s): State<Arc<AppState>>) -> Result<Json<ImportDto>, (StatusCode, String)> {
+    let rep = import_from_targets(&s.open_store()?, &s.home_dir()?).map_err(err500)?;
+    Ok(Json(ImportDto { imported_mcps: rep.imported_mcps.len(), imported_skills: rep.imported_skills.len(), skipped_existing: rep.skipped_existing }))
+}
+#[derive(Serialize)]
+struct DoctorDto { category: String, name: String, ok: bool, detail: String }
+async fn run_doctor(State(s): State<Arc<AppState>>) -> Result<Json<Vec<DoctorDto>>, (StatusCode, String)> {
+    let checks = doctor(&s.open_store()?, &s.home_dir()?).map_err(err500)?;
+    Ok(Json(checks.into_iter().map(|c| DoctorDto { category: c.category, name: c.name, ok: c.ok, detail: c.detail }).collect()))
+}

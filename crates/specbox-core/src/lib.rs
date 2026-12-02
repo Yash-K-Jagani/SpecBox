@@ -10,13 +10,15 @@ pub mod sync;
 pub use backup::{backup_init, backup_pull, backup_push, install_skill_from_git};
 pub use error::{Result, SpecBoxError};
 pub use models::{
-    GlobalConfig, McpRegistry, McpServer, MemoryEntry, MemoryScope, MemoryStore, Profile,
-    ProjectConfig, ResolvedBundle, RuleEntry, SkillEntry, SkillSyncMode, SyncState, TargetId,
+    CustomTarget, GlobalConfig, McpConfigFormat, McpRegistry, McpServer, MemoryEntry, MemoryScope,
+    MemoryStore, Profile, ProjectConfig, ResolvedBundle, RuleEntry, SkillEntry, SkillSyncMode,
+    SyncState, TargetId,
 };
 pub use probe::{probe_mcp, McpToolInfo, ProbeResult};
 pub use secrets::{get_secret, list_secret_keys, remove_secret, set_secret};
 pub use store::Store;
 pub use sync::{
-    doctor, import_from_targets, inspect_agents, preview_sync_diffs, sync_all, AgentStatus,
-    DoctorCheck, FileDiff, ImportReport, SyncReport,
+    doctor, import_from_targets, inspect_agents, list_snapshots, preview_sync_diffs,
+    rollback_snapshot, sync_all, AgentStatus, DoctorCheck, FileDiff, ImportReport, SnapshotInfo,
+    SyncReport,
 };

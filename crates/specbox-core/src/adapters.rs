@@ -4,26 +4,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::error::{Result, SpecBoxError};
-use crate::models::{GlobalConfig, McpServer, TargetId};
+use crate::models::{CustomTarget, GlobalConfig, McpConfigFormat, McpServer, TargetId};
 
 pub const BLOCK_START: &str = "<!-- specbox:start -->";
 pub const BLOCK_END: &str = "<!-- specbox:end -->";
 
-/// Format used by a target client for its MCP server configuration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum McpConfigFormat {
-    /// JSON file with top-level `"mcpServers": { "<name>": { command, args, env } | { url, headers } }`
-    StandardJson,
-    /// OpenCode JSON file with top-level `"mcp": { "<name>": { type: "local"|"remote", ... } }`
-    OpenCodeJson,
-    /// Codex TOML file with `[mcp_servers.<name>]`
-    CodexToml,
-}
-
-/// Resolved filesystem paths and format for a target client.
+/// Resolved filesystem paths and format for a target client (built-in or custom).
 #[derive(Debug, Clone)]
 pub struct TargetSpec {
-    pub id: TargetId,
+    pub slug: String,
+    pub display_name: String,
     pub mcp_config_path: PathBuf,
     pub mcp_format: McpConfigFormat,
     pub skills_dir: Option<PathBuf>,
@@ -31,7 +21,7 @@ pub struct TargetSpec {
 }
 
 impl TargetSpec {
-    /// Resolves paths for `id` using `home_dir` (and optional `GlobalConfig` overrides).
+    /// Resolves paths for a built-in `TargetId` using `home_dir` and `GlobalConfig` overrides.
     pub fn resolve(id: TargetId, home_dir: &Path, cfg: &GlobalConfig) -> Result<Self> {
         let mut spec = default_spec(id, home_dir)?;
         if let Some(ov) = cfg.target_overrides.get(&id) {
@@ -46,6 +36,17 @@ impl TargetSpec {
             }
         }
         Ok(spec)
+    }
+
+    pub fn from_custom(custom: &CustomTarget) -> Self {
+        Self {
+            slug: custom.id.clone(),
+            display_name: custom.display_name.clone(),
+            mcp_config_path: custom.mcp_config_path.clone(),
+            mcp_format: custom.mcp_format,
+            skills_dir: custom.skills_dir.clone(),
+            instructions_file: custom.instructions_file.clone(),
+        }
     }
 
     pub fn resolve_default(id: TargetId, cfg: &GlobalConfig) -> Result<Self> {
@@ -79,16 +80,20 @@ fn home_fallback(p: &Path) -> &Path {
 }
 
 fn default_spec(id: TargetId, home: &Path) -> Result<TargetSpec> {
+    let slug = id.as_str().to_string();
+    let display_name = id.display_name().to_string();
     let spec = match id {
         TargetId::Antigravity => TargetSpec {
-            id,
+            slug,
+            display_name,
             mcp_config_path: home.join(".gemini").join("antigravity").join("mcp_config.json"),
             mcp_format: McpConfigFormat::StandardJson,
             skills_dir: Some(home.join(".gemini").join("antigravity").join("skills")),
             instructions_file: Some(home.join(".gemini").join("GEMINI.md")),
         },
         TargetId::ClaudeCode => TargetSpec {
-            id,
+            slug,
+            display_name,
             mcp_config_path: home.join(".claude.json"),
             mcp_format: McpConfigFormat::StandardJson,
             skills_dir: Some(home.join(".claude").join("skills")),
@@ -97,7 +102,8 @@ fn default_spec(id: TargetId, home: &Path) -> Result<TargetSpec> {
         TargetId::ClaudeDesktop => {
             let config_dir = claude_desktop_dir(home);
             TargetSpec {
-                id,
+                slug,
+                display_name,
                 mcp_config_path: config_dir.join("claude_desktop_config.json"),
                 mcp_format: McpConfigFormat::StandardJson,
                 skills_dir: None,
@@ -105,28 +111,32 @@ fn default_spec(id: TargetId, home: &Path) -> Result<TargetSpec> {
             }
         }
         TargetId::Cursor => TargetSpec {
-            id,
+            slug,
+            display_name,
             mcp_config_path: home.join(".cursor").join("mcp.json"),
             mcp_format: McpConfigFormat::StandardJson,
             skills_dir: Some(home.join(".cursor").join("skills")),
             instructions_file: Some(home.join(".cursor").join("rules").join("specbox.mdc")),
         },
         TargetId::OpenCode => TargetSpec {
-            id,
+            slug,
+            display_name,
             mcp_config_path: home.join(".config").join("opencode").join("opencode.json"),
             mcp_format: McpConfigFormat::OpenCodeJson,
             skills_dir: Some(home.join(".config").join("opencode").join("skills")),
             instructions_file: Some(home.join(".config").join("opencode").join("AGENTS.md")),
         },
         TargetId::Codex => TargetSpec {
-            id,
+            slug,
+            display_name,
             mcp_config_path: home.join(".codex").join("config.toml"),
             mcp_format: McpConfigFormat::CodexToml,
             skills_dir: Some(home.join(".codex").join("skills")),
             instructions_file: Some(home.join(".codex").join("AGENTS.md")),
         },
         TargetId::Windsurf => TargetSpec {
-            id,
+            slug,
+            display_name,
             mcp_config_path: home.join(".codeium").join("windsurf").join("mcp_config.json"),
             mcp_format: McpConfigFormat::StandardJson,
             skills_dir: Some(home.join(".codeium").join("windsurf").join("skills")),
@@ -138,7 +148,8 @@ fn default_spec(id: TargetId, home: &Path) -> Result<TargetSpec> {
             ),
         },
         TargetId::GeminiCli => TargetSpec {
-            id,
+            slug,
+            display_name,
             mcp_config_path: home.join(".gemini").join("settings.json"),
             mcp_format: McpConfigFormat::StandardJson,
             skills_dir: Some(home.join(".gemini").join("skills")),
