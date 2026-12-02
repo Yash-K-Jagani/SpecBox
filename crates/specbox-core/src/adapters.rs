@@ -179,11 +179,19 @@ fn default_spec(id: TargetId, home: &Path) -> Result<TargetSpec> {
     Ok(spec)
 }
 
+fn is_real_home(home: &Path) -> bool {
+    directories::BaseDirs::new()
+        .map(|d| d.home_dir() == home)
+        .unwrap_or(false)
+}
+
 fn vscode_user_dir(home: &Path) -> PathBuf {
     #[cfg(target_os = "windows")]
     {
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            return PathBuf::from(appdata).join("Code").join("User");
+        if is_real_home(home) {
+            if let Ok(appdata) = std::env::var("APPDATA") {
+                return PathBuf::from(appdata).join("Code").join("User");
+            }
         }
         home.join("AppData").join("Roaming").join("Code").join("User")
     }
@@ -200,8 +208,10 @@ fn vscode_user_dir(home: &Path) -> PathBuf {
 fn claude_desktop_dir(home: &Path) -> PathBuf {
     #[cfg(target_os = "windows")]
     {
-        if let Ok(appdata) = std::env::var("APPDATA") {
-            return PathBuf::from(appdata).join("Claude");
+        if is_real_home(home) {
+            if let Ok(appdata) = std::env::var("APPDATA") {
+                return PathBuf::from(appdata).join("Claude");
+            }
         }
         home.join("AppData").join("Roaming").join("Claude")
     }
