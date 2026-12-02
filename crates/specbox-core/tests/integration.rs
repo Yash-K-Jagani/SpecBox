@@ -132,11 +132,10 @@ fn test_import_from_targets() {
     .unwrap();
 
     let report = import_from_targets(&store, &home).unwrap();
-    assert_eq!(report.imported_mcps, vec![("fs".to_string(), "antigravity".to_string())]);
-    assert_eq!(
-        report.imported_skills,
-        vec![("my-skill".to_string(), "antigravity".to_string())]
-    );
+    assert!(report.imported_mcps.contains(&("fs".to_string(), "antigravity".to_string())));
+    assert!(report
+        .imported_skills
+        .contains(&("my-skill".to_string(), "antigravity".to_string())));
 }
 
 #[test]

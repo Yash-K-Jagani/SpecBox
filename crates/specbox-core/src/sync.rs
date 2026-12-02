@@ -428,7 +428,6 @@ pub fn preview_sync_diffs(
     let cfg = store.load_config()?;
     let state = store.load_state()?;
     let bundle = store.resolve_bundle(project_dir)?;
-    let markdown_block = render_instructions_block(&bundle);
     let mut diffs = Vec::new();
 
     for &target_id in &cfg.targets {
