@@ -175,6 +175,40 @@ impl Store {
         self.save_config(&cfg)
     }
 
+    pub fn set_skill_targets(
+        &self,
+        name: &str,
+        targets: Option<Vec<crate::models::TargetId>>,
+    ) -> Result<()> {
+        let mut cfg = self.load_config()?;
+        match targets {
+            Some(list) => {
+                cfg.skill_targets.insert(name.to_string(), list);
+            }
+            None => {
+                cfg.skill_targets.remove(name);
+            }
+        }
+        self.save_config(&cfg)
+    }
+
+    pub fn set_rule_targets(
+        &self,
+        name: &str,
+        targets: Option<Vec<crate::models::TargetId>>,
+    ) -> Result<()> {
+        let mut cfg = self.load_config()?;
+        match targets {
+            Some(list) => {
+                cfg.rule_targets.insert(name.to_string(), list);
+            }
+            None => {
+                cfg.rule_targets.remove(name);
+            }
+        }
+        self.save_config(&cfg)
+    }
+
     // --- Sync State ---
 
     pub fn load_state(&self) -> Result<SyncState> {

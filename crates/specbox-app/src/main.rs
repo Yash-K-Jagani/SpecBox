@@ -6,10 +6,11 @@ use std::path::PathBuf;
 
 use specbox_core::{
     backup_init, backup_pull, backup_push, backup_status, doctor, import_from_targets,
-    inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, preview_sync_diffs,
-    probe_mcp, remove_secret, rollback_snapshot, set_secret, sync_all, AgentStatus, BackupStatus,
-    CustomTarget, FileDiff, McpConfigFormat, McpServer, MemoryEntry, MemoryScope, ProbeResult,
-    Profile, RuleEntry, SkillEntry, SnapshotInfo, Store, TargetId,
+    inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, load_tools_cache,
+    preview_sync_diffs, probe_mcp, remove_secret, rollback_snapshot, save_tools_cache_entry,
+    set_secret, sync_all, AgentStatus, BackupStatus, CustomTarget, FileDiff, McpConfigFormat,
+    McpServer, MemoryEntry, MemoryScope, ProbeResult, Profile, RuleEntry, SkillEntry, SnapshotInfo,
+    Store, TargetId,
 };
 
 #[derive(Serialize)]
@@ -171,12 +172,49 @@ fn remove_mcp(name: String) -> Result<(), String> {
 
 #[tauri::command]
 fn check_mcp(name: String) -> Result<ProbeResult, String> {
-    let reg = open_store()?.load_mcps().map_err(|e| e.to_string())?;
+    let store = open_store()?;
+    let reg = store.load_mcps().map_err(|e| e.to_string())?;
     let srv = reg
         .servers
         .get(&name)
         .ok_or_else(|| format!("MCP '{name}' not found"))?;
-    Ok(probe_mcp(&name, srv))
+    let res = probe_mcp(&name, srv);
+    let _ = save_tools_cache_entry(&store, &res);
+    Ok(res)
+}
+
+#[tauri::command]
+fn get_tools_cache() -> Result<BTreeMap<String, ProbeResult>, String> {
+    load_tools_cache(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+struct SkillRuleTargetsDto {
+    skill_targets: BTreeMap<String, Vec<TargetId>>,
+    rule_targets: BTreeMap<String, Vec<TargetId>>,
+}
+
+#[tauri::command]
+fn get_skill_rule_targets() -> Result<SkillRuleTargetsDto, String> {
+    let cfg = open_store()?.load_config().map_err(|e| e.to_string())?;
+    Ok(SkillRuleTargetsDto {
+        skill_targets: cfg.skill_targets,
+        rule_targets: cfg.rule_targets,
+    })
+}
+
+#[tauri::command]
+fn set_skill_targets(name: String, targets: Option<Vec<TargetId>>) -> Result<(), String> {
+    open_store()?
+        .set_skill_targets(&name, targets)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn set_rule_targets(name: String, targets: Option<Vec<TargetId>>) -> Result<(), String> {
+    open_store()?
+        .set_rule_targets(&name, targets)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -617,6 +655,10 @@ fn main() {
             set_mcp_enabled,
             remove_mcp,
             check_mcp,
+            get_tools_cache,
+            get_skill_rule_targets,
+            set_skill_targets,
+            set_rule_targets,
             set_mcp_targets,
             list_skills,
             set_skill_enabled,

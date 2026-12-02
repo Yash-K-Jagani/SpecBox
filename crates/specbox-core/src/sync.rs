@@ -107,7 +107,6 @@ pub fn sync_all(
     let cfg = store.load_config()?;
     let mut state = store.load_state()?;
     let bundle = store.resolve_bundle(project_dir)?;
-    let markdown_block = render_instructions_block(&bundle);
 
     let targets: Vec<TargetId> = match targets_filter {
         Some(filter) if !filter.is_empty() => filter.to_vec(),
@@ -158,13 +157,24 @@ pub fn sync_all(
             }
         }
 
+        let target_skills: Vec<_> = bundle
+            .skills
+            .iter()
+            .filter(|s| match (cfg.skill_targets.get(&s.name), maybe_builtin) {
+                (Some(list), Some(tid)) => list.contains(&tid),
+                (Some(_), None) => false,
+                (None, _) => true,
+            })
+            .cloned()
+            .collect();
+
         let prev_skills = maybe_builtin
             .and_then(|tid| state.managed_skills.get(&tid).cloned())
             .unwrap_or_default();
         let (skills_synced, skills_removed) = if let Some(skills_dir) = &spec.skills_dir {
             sync_skills_dir(
                 skills_dir,
-                &bundle.skills,
+                &target_skills,
                 &prev_skills,
                 cfg.skill_sync_mode,
                 dry_run,
@@ -176,13 +186,25 @@ pub fn sync_all(
             if let Some(tid) = maybe_builtin {
                 state.managed_skills.insert(
                     tid,
-                    bundle.skills.iter().map(|s| s.name.clone()).collect(),
+                    target_skills.iter().map(|s| s.name.clone()).collect(),
                 );
             }
         }
 
+        let target_rules: Vec<_> = bundle
+            .rules
+            .iter()
+            .filter(|r| match (cfg.rule_targets.get(&r.name), maybe_builtin) {
+                (Some(list), Some(tid)) => list.contains(&tid),
+                (Some(_), None) => false,
+                (None, _) => true,
+            })
+            .cloned()
+            .collect();
+        let target_block = render_instructions_block_parts(&target_rules, &bundle.memories);
+
         let instructions_changed = if let Some(instr_path) = &spec.instructions_file {
-            write_managed_markdown_block(instr_path, &markdown_block, dry_run)?
+            write_managed_markdown_block(instr_path, &target_block, dry_run)?
         } else {
             false
         };
@@ -438,8 +460,18 @@ pub fn preview_sync_diffs(
         });
 
         if let Some(instr_path) = &spec.instructions_file {
+            let target_rules: Vec<_> = bundle
+                .rules
+                .iter()
+                .filter(|r| match cfg.rule_targets.get(&r.name) {
+                    Some(list) => list.contains(&target_id),
+                    None => true,
+                })
+                .cloned()
+                .collect();
+            let target_block = render_instructions_block_parts(&target_rules, &bundle.memories);
             let (before, after, changed) =
-                preview_managed_markdown_block(instr_path, &markdown_block)?;
+                preview_managed_markdown_block(instr_path, &target_block)?;
             diffs.push(FileDiff {
                 target: spec.display_name.clone(),
                 kind: "Rules & Memory".to_string(),
@@ -472,8 +504,15 @@ pub fn preview_sync_diffs(
             changed,
         });
         if let Some(instr_path) = &spec.instructions_file {
+            let target_rules: Vec<_> = bundle
+                .rules
+                .iter()
+                .filter(|r| cfg.rule_targets.get(&r.name).is_none())
+                .cloned()
+                .collect();
+            let target_block = render_instructions_block_parts(&target_rules, &bundle.memories);
             let (before, after, changed) =
-                preview_managed_markdown_block(instr_path, &markdown_block)?;
+                preview_managed_markdown_block(instr_path, &target_block)?;
             diffs.push(FileDiff {
                 target: spec.display_name.clone(),
                 kind: "Rules & Memory".to_string(),
@@ -598,26 +637,33 @@ pub fn rollback_snapshot(store: &Store, id: &str) -> Result<usize> {
     Ok(restored)
 }
 
-fn render_instructions_block(bundle: &ResolvedBundle) -> String {
+fn render_instructions_block_parts(
+    rules: &[crate::models::RuleEntry],
+    memories: &[crate::models::MemoryEntry],
+) -> String {
     let mut sections = Vec::new();
 
-    if !bundle.rules.is_empty() {
+    if !rules.is_empty() {
         let mut s = String::from("## SpecBox Rules\n");
-        for rule in &bundle.rules {
+        for rule in rules {
             s.push_str(&format!("\n### {}\n{}\n", rule.name, rule.content.trim()));
         }
         sections.push(s);
     }
 
-    if !bundle.memories.is_empty() {
+    if !memories.is_empty() {
         let mut s = String::from("## SpecBox Memory\n");
-        for mem in &bundle.memories {
+        for mem in memories {
             s.push_str(&format!("\n- **{}**: {}\n", mem.title, mem.content.trim()));
         }
         sections.push(s);
     }
 
     sections.join("\n")
+}
+
+fn render_instructions_block(bundle: &ResolvedBundle) -> String {
+    render_instructions_block_parts(&bundle.rules, &bundle.memories)
 }
 
 fn sync_skills_dir(

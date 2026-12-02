@@ -1,26 +1,47 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use crate::error::Result;
 use crate::models::McpServer;
 use crate::secrets::resolve_mcp_secrets;
+use crate::store::Store;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct McpToolInfo {
     pub name: String,
     pub description: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProbeResult {
     pub name: String,
     pub ok: bool,
     pub latency_ms: u64,
     pub detail: String,
     pub tools: Vec<McpToolInfo>,
+}
+
+pub fn load_tools_cache(store: &Store) -> Result<BTreeMap<String, ProbeResult>> {
+    let path = store.root().join("tools_cache.json");
+    if !path.exists() {
+        return Ok(BTreeMap::new());
+    }
+    let raw = fs::read_to_string(path)?;
+    Ok(serde_json::from_str(&raw).unwrap_or_default())
+}
+
+pub fn save_tools_cache_entry(store: &Store, result: &ProbeResult) -> Result<()> {
+    let mut cache = load_tools_cache(store)?;
+    cache.insert(result.name.clone(), result.clone());
+    let path = store.root().join("tools_cache.json");
+    fs::write(path, serde_json::to_string_pretty(&cache)?)?;
+    Ok(())
 }
 
 /// Probes an MCP server by sending a JSON-RPC `initialize` request + `tools/list` (stdio)

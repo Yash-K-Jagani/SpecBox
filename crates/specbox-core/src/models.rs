@@ -159,6 +159,12 @@ pub struct GlobalConfig {
     /// Pinned project workspace directories.
     #[serde(default)]
     pub workspaces: Vec<PathBuf>,
+    /// Optional per-skill target restrictions (if absent, applies to all enabled targets).
+    #[serde(default)]
+    pub skill_targets: BTreeMap<String, Vec<TargetId>>,
+    /// Optional per-rule target restrictions (if absent, applies to all enabled targets).
+    #[serde(default)]
+    pub rule_targets: BTreeMap<String, Vec<TargetId>>,
 }
 
 impl Default for GlobalConfig {
@@ -170,6 +176,8 @@ impl Default for GlobalConfig {
             target_overrides: BTreeMap::new(),
             custom_targets: Vec::new(),
             workspaces: Vec::new(),
+            skill_targets: BTreeMap::new(),
+            rule_targets: BTreeMap::new(),
         }
     }
 }

@@ -14,7 +14,7 @@ pub use models::{
     MemoryStore, Profile, ProjectConfig, ResolvedBundle, RuleEntry, SkillEntry, SkillSyncMode,
     SyncState, TargetId,
 };
-pub use probe::{probe_mcp, McpToolInfo, ProbeResult};
+pub use probe::{load_tools_cache, probe_mcp, save_tools_cache_entry, McpToolInfo, ProbeResult};
 pub use secrets::{get_secret, list_secret_keys, remove_secret, set_secret};
 pub use store::Store;
 pub use sync::{

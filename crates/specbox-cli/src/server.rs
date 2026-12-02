@@ -13,9 +13,10 @@ use std::sync::Arc;
 
 use specbox_core::{
     backup_init, backup_pull, backup_push, backup_status, doctor, import_from_targets,
-    inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, preview_sync_diffs,
-    probe_mcp, remove_secret, rollback_snapshot, set_secret, sync_all, CustomTarget,
-    McpConfigFormat, McpServer, MemoryScope, Profile, Store, TargetId,
+    inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, load_tools_cache,
+    preview_sync_diffs, probe_mcp, remove_secret, rollback_snapshot, save_tools_cache_entry,
+    set_secret, sync_all, CustomTarget, McpConfigFormat, McpServer, MemoryScope, Profile, Store,
+    TargetId,
 };
 
 static FRONTEND_DIST: Dir = include_dir!("$CARGO_MANIFEST_DIR/../specbox-app/frontend/dist");
@@ -69,6 +70,10 @@ pub async fn run_server(root: Option<PathBuf>, port: u16) -> anyhow::Result<()> 
         .route("/api/set_mcp_targets", post(set_mcp_targets))
         .route("/api/remove_mcp", post(remove_mcp))
         .route("/api/check_mcp", post(check_mcp))
+        .route("/api/get_tools_cache", post(api_get_tools_cache))
+        .route("/api/get_skill_rule_targets", post(api_get_skill_rule_targets))
+        .route("/api/set_skill_targets", post(api_set_skill_targets))
+        .route("/api/set_rule_targets", post(api_set_rule_targets))
         .route("/api/list_skills", post(list_skills))
         .route("/api/set_skill_enabled", post(set_skill_enabled))
         .route("/api/create_skill", post(create_skill))
@@ -339,9 +344,37 @@ async fn remove_mcp(State(s): State<Arc<AppState>>, Json(r): Json<NameReq>) -> R
 }
 
 async fn check_mcp(State(s): State<Arc<AppState>>, Json(r): Json<NameReq>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
-    let reg = s.open_store()?.load_mcps().map_err(err500)?;
+    let store = s.open_store()?;
+    let reg = store.load_mcps().map_err(err500)?;
     let srv = reg.servers.get(&r.name).ok_or_else(|| (StatusCode::NOT_FOUND, "not found".into()))?;
-    Ok(Json(serde_json::to_value(probe_mcp(&r.name, srv)).map_err(err500)?))
+    let res = probe_mcp(&r.name, srv);
+    let _ = save_tools_cache_entry(&store, &res);
+    Ok(Json(serde_json::to_value(res).map_err(err500)?))
+}
+
+async fn api_get_tools_cache(State(s): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    Ok(Json(serde_json::to_value(load_tools_cache(&s.open_store()?).map_err(err500)?).map_err(err500)?))
+}
+
+#[derive(Serialize)]
+struct SkillRuleTargetsDto {
+    skill_targets: BTreeMap<String, Vec<TargetId>>,
+    rule_targets: BTreeMap<String, Vec<TargetId>>,
+}
+async fn api_get_skill_rule_targets(State(s): State<Arc<AppState>>) -> Result<Json<SkillRuleTargetsDto>, (StatusCode, String)> {
+    let cfg = s.open_store()?.load_config().map_err(err500)?;
+    Ok(Json(SkillRuleTargetsDto {
+        skill_targets: cfg.skill_targets,
+        rule_targets: cfg.rule_targets,
+    }))
+}
+async fn api_set_skill_targets(State(s): State<Arc<AppState>>, Json(r): Json<McpTargetsReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.set_skill_targets(&r.name, r.targets).map_err(err500)?;
+    Ok(Json(()))
+}
+async fn api_set_rule_targets(State(s): State<Arc<AppState>>, Json(r): Json<McpTargetsReq>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.set_rule_targets(&r.name, r.targets).map_err(err500)?;
+    Ok(Json(()))
 }
 
 async fn list_skills(State(s): State<Arc<AppState>>) -> Result<Json<serde_json::Value>, (StatusCode, String)> {

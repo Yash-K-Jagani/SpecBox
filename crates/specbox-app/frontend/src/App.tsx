@@ -128,6 +128,10 @@ export default function App() {
 
   // Sub-states
   const [mcpView, setMcpView] = useState<"list" | "matrix">("list");
+  const [skillView, setSkillView] = useState<"editor" | "matrix">("editor");
+  const [ruleView, setRuleView] = useState<"editor" | "matrix">("editor");
+  const [skillTargets, setSkillTargets] = useState<Record<string, TargetId[]>>({});
+  const [ruleTargets, setRuleTargets] = useState<Record<string, TargetId[]>>({});
   const [selectedSkill, setSelectedSkill] = useState<string | null>(null);
   const [skillContent, setSkillContent] = useState("");
   const [skillMode, setSkillMode] = useState<"edit" | "split" | "preview">("split");
@@ -194,7 +198,7 @@ export default function App() {
       const s = await api.getStatus(activeWorkspace);
       setStatus(s);
       if (!s.initialized) return;
-      const [ag, m, sk, ru, me, pr, se, sn, ws, bk, df] = await Promise.all([
+      const [ag, m, sk, ru, me, pr, se, sn, ws, bk, df, tc, srt] = await Promise.all([
         api.getAgents(),
         api.listMcps(),
         api.listSkills(),
@@ -206,6 +210,8 @@ export default function App() {
         api.listWorkspaces(),
         api.getBackupStatus(),
         api.previewDiffs(activeWorkspace),
+        api.getToolsCache(),
+        api.getSkillRuleTargets(),
       ]);
       setAgents(ag);
       setMcps(m);
@@ -232,6 +238,11 @@ export default function App() {
       setBackupStatus(bk);
       if (bk.remote_url) setBackupRemote(bk.remote_url);
       setDiffs(df);
+      if (Object.keys(tc).length > 0) {
+        setProbes((prev) => ({ ...tc, ...prev }));
+      }
+      setSkillTargets(srt.skill_targets);
+      setRuleTargets(srt.rule_targets);
     } catch (e) {
       notify(String(e), "app", "error");
     }
@@ -400,6 +411,26 @@ export default function App() {
       ? current.filter((t) => t !== target)
       : [...current, target];
     await api.setMcpTargets(mcpKey, next.length === allTargets.length ? null : next);
+    refresh();
+  };
+
+  const toggleSkillTarget = async (skillName: string, target: TargetId) => {
+    const allTargets = agents.filter((a) => !a.is_custom).map((a) => a.id as TargetId);
+    const current = skillTargets[skillName] ?? allTargets;
+    const next = current.includes(target)
+      ? current.filter((t) => t !== target)
+      : [...current, target];
+    await api.setSkillTargets(skillName, next.length === allTargets.length ? null : next);
+    refresh();
+  };
+
+  const toggleRuleTarget = async (ruleName: string, target: TargetId) => {
+    const allTargets = agents.filter((a) => !a.is_custom).map((a) => a.id as TargetId);
+    const current = ruleTargets[ruleName] ?? allTargets;
+    const next = current.includes(target)
+      ? current.filter((t) => t !== target)
+      : [...current, target];
+    await api.setRuleTargets(ruleName, next.length === allTargets.length ? null : next);
     refresh();
   };
 
@@ -1264,7 +1295,62 @@ export default function App() {
               )}
 
               {tab === "skills" && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 h-full">
+                <div className="space-y-3 h-full flex flex-col">
+                  <div className="flex gap-1 p-1 rounded-lg bg-[#131316] border border-[#222227] w-fit">
+                    <button
+                      onClick={() => setSkillView("editor")}
+                      className={`px-3 py-1 rounded-md text-xs font-medium cursor-pointer ${
+                        skillView === "editor" ? "bg-[#222228] text-zinc-100" : "text-zinc-400"
+                      }`}
+                    >
+                      Editor
+                    </button>
+                    <button
+                      onClick={() => setSkillView("matrix")}
+                      className={`px-3 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+                        skillView === "matrix" ? "bg-[#222228] text-zinc-100" : "text-zinc-400"
+                      }`}
+                    >
+                      <Layers className="w-3.5 h-3.5" /> Agent Matrix
+                    </button>
+                  </div>
+
+                  {skillView === "matrix" ? (
+                    <div className="overflow-x-auto rounded-xl t3-card">
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="border-b border-[#222227] text-zinc-400">
+                            <th className="text-left p-3 font-medium">Skill</th>
+                            {agents.filter((a) => !a.is_custom).map((a) => (
+                              <th key={a.id} className="p-3 font-medium text-center">{a.display_name}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#1d1d22]">
+                          {skills.map((s) => (
+                            <tr key={s.name} className="hover:bg-white/[0.02]">
+                              <td className="p-3 font-semibold">{s.name}</td>
+                              {agents.filter((a) => !a.is_custom).map((a) => {
+                                const list = skillTargets[s.name];
+                                const active = !list || list.includes(a.id as TargetId);
+                                return (
+                                  <td key={a.id} className="p-3 text-center">
+                                    <input
+                                      type="checkbox"
+                                      checked={active}
+                                      onChange={() => toggleSkillTarget(s.name, a.id as TargetId)}
+                                      className="accent-zinc-200 cursor-pointer"
+                                    />
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1">
                   <div className="lg:col-span-4 space-y-3">
                     <div className="p-3.5 rounded-xl t3-card space-y-2">
                       <div className="flex gap-2">
@@ -1441,10 +1527,67 @@ export default function App() {
                     )}
                   </div>
                 </div>
+                  )}
+                </div>
               )}
 
               {tab === "rules" && (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 h-full">
+                <div className="space-y-3 h-full flex flex-col">
+                  <div className="flex gap-1 p-1 rounded-lg bg-[#131316] border border-[#222227] w-fit">
+                    <button
+                      onClick={() => setRuleView("editor")}
+                      className={`px-3 py-1 rounded-md text-xs font-medium cursor-pointer ${
+                        ruleView === "editor" ? "bg-[#222228] text-zinc-100" : "text-zinc-400"
+                      }`}
+                    >
+                      Editor
+                    </button>
+                    <button
+                      onClick={() => setRuleView("matrix")}
+                      className={`px-3 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
+                        ruleView === "matrix" ? "bg-[#222228] text-zinc-100" : "text-zinc-400"
+                      }`}
+                    >
+                      <Layers className="w-3.5 h-3.5" /> Agent Matrix
+                    </button>
+                  </div>
+
+                  {ruleView === "matrix" ? (
+                    <div className="overflow-x-auto rounded-xl t3-card">
+                      <table className="w-full text-xs">
+                        <thead>
+                          <tr className="border-b border-[#222227] text-zinc-400">
+                            <th className="text-left p-3 font-medium">Rule</th>
+                            {agents.filter((a) => !a.is_custom).map((a) => (
+                              <th key={a.id} className="p-3 font-medium text-center">{a.display_name}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#1d1d22]">
+                          {rules.map((r) => (
+                            <tr key={r.name} className="hover:bg-white/[0.02]">
+                              <td className="p-3 font-semibold">{r.name}</td>
+                              {agents.filter((a) => !a.is_custom).map((a) => {
+                                const list = ruleTargets[r.name];
+                                const active = !list || list.includes(a.id as TargetId);
+                                return (
+                                  <td key={a.id} className="p-3 text-center">
+                                    <input
+                                      type="checkbox"
+                                      checked={active}
+                                      onChange={() => toggleRuleTarget(r.name, a.id as TargetId)}
+                                      className="accent-zinc-200 cursor-pointer"
+                                    />
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1">
                   <div className="lg:col-span-4 space-y-3">
                     <div className="p-3.5 rounded-xl t3-card flex gap-2">
                       <input
@@ -1554,6 +1697,8 @@ export default function App() {
                       </div>
                     )}
                   </div>
+                </div>
+                  )}
                 </div>
               )}
 

@@ -104,6 +104,16 @@ export const api = {
     invoke<void>("set_mcp_targets", { name, targets }),
   removeMcp: (name: string) => invoke<void>("remove_mcp", { name }),
   checkMcp: (name: string) => invoke<ProbeResult>("check_mcp", { name }),
+  getToolsCache: () => invoke<Record<string, ProbeResult>>("get_tools_cache"),
+  getSkillRuleTargets: () =>
+    invoke<{
+      skill_targets: Record<string, TargetId[]>;
+      rule_targets: Record<string, TargetId[]>;
+    }>("get_skill_rule_targets"),
+  setSkillTargets: (name: string, targets: TargetId[] | null) =>
+    invoke<void>("set_skill_targets", { name, targets }),
+  setRuleTargets: (name: string, targets: TargetId[] | null) =>
+    invoke<void>("set_rule_targets", { name, targets }),
 
   listSkills: () => invoke<SkillEntry[]>("list_skills"),
   setSkillEnabled: (name: string, enabled: boolean) =>
