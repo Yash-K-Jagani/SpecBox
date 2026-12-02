@@ -12,12 +12,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use specbox_core::{
-    backup_init, backup_pull, backup_push, backup_status, detect_environments, doctor,
-    import_from_targets, inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots,
-    load_environments, load_tools_cache, preview_sync_diffs, probe_mcp, remove_sandbox,
-    remove_secret, rollback_snapshot, save_tools_cache_entry, set_secret, sync_all,
-    upsert_sandbox, CustomTarget, EnvKind, McpConfigFormat, McpServer, MemoryScope, Profile,
-    SandboxEnv, Store, TargetId,
+    backup_init, backup_pull, backup_push, backup_status, detect_environments,
+    detect_workspace_sdks, doctor, import_from_targets, inspect_agents, install_skill_from_git,
+    list_secret_keys, list_snapshots, load_environments, load_sdks, load_tools_cache,
+    preview_sync_diffs, probe_mcp, remove_sandbox, remove_sdk, remove_secret, rollback_snapshot,
+    save_tools_cache_entry, set_secret, sync_all, upsert_sandbox, upsert_sdk, CustomTarget,
+    EnvKind, McpConfigFormat, McpServer, MemoryScope, Profile, SandboxEnv, SdkEntry, SdkLanguage,
+    Store, TargetId,
 };
 
 static FRONTEND_DIST: Dir = include_dir!("$CARGO_MANIFEST_DIR/../specbox-app/frontend/dist");
@@ -114,6 +115,10 @@ pub async fn run_server(root: Option<PathBuf>, port: u16) -> anyhow::Result<()> 
         .route("/api/save_sandbox", post(api_save_sandbox))
         .route("/api/delete_sandbox", post(api_delete_sandbox))
         .route("/api/register_self_mcp", post(api_register_self_mcp))
+        .route("/api/list_sdks", post(api_list_sdks))
+        .route("/api/detect_sdks", post(api_detect_sdks))
+        .route("/api/save_sdk", post(api_save_sdk))
+        .route("/api/delete_sdk", post(api_delete_sdk))
         .route("/", get(serve_index))
         .route("/{*path}", get(serve_static))
         .with_state(state);
@@ -646,5 +651,46 @@ async fn api_register_self_mcp(State(s): State<Arc<AppState>>) -> Result<Json<()
             targets: None,
         },
     ).map_err(err500)?;
+    Ok(Json(()))
+}
+
+async fn api_list_sdks(State(s): State<Arc<AppState>>) -> Result<Json<Vec<SdkEntry>>, (StatusCode, String)> {
+    Ok(Json(load_sdks(&s.open_store()?).map_err(err500)?.sdks))
+}
+
+async fn api_detect_sdks(Json(r): Json<WorkspaceReq>) -> Result<Json<Vec<SdkEntry>>, (StatusCode, String)> {
+    let dir = r.workspace.map(PathBuf::from).or_else(|| std::env::current_dir().ok()).unwrap_or_else(|| PathBuf::from("."));
+    Ok(Json(detect_workspace_sdks(&dir)))
+}
+
+#[derive(Deserialize)]
+struct SaveSdkReq {
+    id: String,
+    name: String,
+    language: SdkLanguage,
+    package: String,
+    env_key: Option<String>,
+    notes: Option<String>,
+}
+async fn api_save_sdk(State(s): State<Arc<AppState>>, Json(r): Json<SaveSdkReq>) -> Result<Json<()>, (StatusCode, String)> {
+    upsert_sdk(
+        &s.open_store()?,
+        SdkEntry {
+            id: r.id,
+            name: r.name,
+            language: r.language,
+            package: r.package,
+            version: None,
+            docs_url: None,
+            env_key: r.env_key.filter(|x| !x.trim().is_empty()),
+            notes: r.notes.filter(|x| !x.trim().is_empty()),
+            enabled: true,
+        },
+    ).map_err(err500)?;
+    Ok(Json(()))
+}
+
+async fn api_delete_sdk(State(s): State<Arc<AppState>>, Json(r): Json<IdReq>) -> Result<Json<()>, (StatusCode, String)> {
+    remove_sdk(&s.open_store()?, &r.id).map_err(err500)?;
     Ok(Json(()))
 }

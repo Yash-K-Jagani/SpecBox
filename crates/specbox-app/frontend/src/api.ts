@@ -11,6 +11,8 @@ import type {
   Profile,
   RuleEntry,
   SandboxEnv,
+  SdkEntry,
+  SdkLanguage,
   SkillEntry,
   SnapshotInfo,
   StatusDto,
@@ -203,4 +205,27 @@ export const api = {
     invoke<void>("delete_sandbox", { id }),
   registerSelfMcp: () =>
     invoke<void>("register_self_mcp"),
+  listSdks: () =>
+    invoke<SdkEntry[]>("list_sdks"),
+  detectSdks: (workspace: string | null = null) =>
+    invoke<SdkEntry[]>("detect_sdks", { workspace }),
+  saveSdk: (payload: {
+    id: string;
+    name: string;
+    language: SdkLanguage;
+    package: string;
+    envKey: string | null;
+    notes: string | null;
+  }) =>
+    invoke<void>("save_sdk", {
+      id: payload.id,
+      name: payload.name,
+      language: payload.language,
+      package: payload.package,
+      envKey: payload.envKey,
+      env_key: payload.envKey,
+      notes: payload.notes,
+    }),
+  deleteSdk: (id: string) =>
+    invoke<void>("delete_sdk", { id }),
 };

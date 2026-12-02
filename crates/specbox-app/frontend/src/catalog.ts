@@ -1,3 +1,21 @@
+export interface SdkPreset {
+  id: string;
+  name: string;
+  language: "type-script" | "python" | "rust" | "go" | "other";
+  package: string;
+  envKey?: string;
+}
+
+export const SDK_CATALOG: SdkPreset[] = [
+  { id: "mcp-ts", name: "MCP TypeScript SDK", language: "type-script", package: "@modelcontextprotocol/sdk" },
+  { id: "mcp-py", name: "MCP Python SDK", language: "python", package: "mcp" },
+  { id: "openai-ts", name: "OpenAI JS/TS SDK", language: "type-script", package: "openai", envKey: "OPENAI_API_KEY" },
+  { id: "anthropic-ts", name: "Anthropic TS SDK", language: "type-script", package: "@anthropic-ai/sdk", envKey: "ANTHROPIC_API_KEY" },
+  { id: "google-genai", name: "Google GenAI SDK", language: "type-script", package: "@google/genai", envKey: "GEMINI_API_KEY" },
+  { id: "vercel-ai", name: "Vercel AI SDK", language: "type-script", package: "ai" },
+  { id: "rmcp", name: "Rust MCP SDK", language: "rust", package: "rmcp" },
+];
+
 export interface McpPreset {
   name: string;
   description: string;

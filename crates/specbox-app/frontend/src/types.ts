@@ -40,6 +40,20 @@ export interface EnvDiscoveryReport {
   discovered_sandboxes: SandboxEnv[];
 }
 
+export type SdkLanguage = "type-script" | "python" | "rust" | "go" | "other";
+
+export interface SdkEntry {
+  id: string;
+  name: string;
+  language: SdkLanguage;
+  package: string;
+  version?: string | null;
+  docs_url?: string | null;
+  env_key?: string | null;
+  notes?: string | null;
+  enabled: boolean;
+}
+
 export interface StatusDto {
   initialized: boolean;
   store_path: string;

@@ -30,7 +30,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { api } from "./api";
-import { MCP_CATALOG, SKILL_CATALOG } from "./catalog";
+import { MCP_CATALOG, SDK_CATALOG, SKILL_CATALOG } from "./catalog";
 import { ActivityConsole, type ActivityLog } from "./components/ActivityConsole";
 import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
 import { DiffDrawer } from "./components/DiffDrawer";
@@ -49,6 +49,8 @@ import type {
   Profile,
   RuleEntry,
   SandboxEnv,
+  SdkEntry,
+  SdkLanguage,
   SkillEntry,
   SnapshotInfo,
   StatusDto,
@@ -60,6 +62,7 @@ type TabId =
   | "agents"
   | "tools"
   | "environments"
+  | "sdks"
   | "mcps"
   | "skills"
   | "rules"
@@ -80,6 +83,7 @@ const NAV_ITEMS: {
   { id: "agents", code: "AG", badgeColor: "bg-emerald-500/20 text-emerald-300", label: "Agents", sub: "10 clients" },
   { id: "tools", code: "TL", badgeColor: "bg-violet-500/20 text-violet-300", label: "Agent Tools", sub: "mcp tools" },
   { id: "environments", code: "EN", badgeColor: "bg-blue-500/20 text-blue-300", label: "Environments", sub: "sandboxes & runtimes" },
+  { id: "sdks", code: "SD", badgeColor: "bg-purple-500/20 text-purple-300", label: "SDKs", sub: "ai & mcp sdks" },
   { id: "mcps", code: "MC", badgeColor: "bg-amber-500/20 text-amber-300", label: "MCPs & Matrix", sub: "servers" },
   { id: "skills", code: "SK", badgeColor: "bg-teal-500/20 text-teal-300", label: "Skills", sub: "SKILL.md" },
   { id: "rules", code: "RL", badgeColor: "bg-indigo-500/20 text-indigo-300", label: "Rules", sub: "instructions" },
@@ -153,6 +157,12 @@ export default function App() {
   const [sbKind, setSbKind] = useState<EnvKind>("local");
   const [sbTarget, setSbTarget] = useState("");
   const [sbPath, setSbPath] = useState("");
+  const [sdks, setSdks] = useState<SdkEntry[]>([]);
+  const [sdkId, setSdkId] = useState("");
+  const [sdkName, setSdkName] = useState("");
+  const [sdkPkg, setSdkPkg] = useState("");
+  const [sdkLang, setSdkLang] = useState<SdkLanguage>("type-script");
+  const [sdkEnvKey, setSdkEnvKey] = useState("");
 
   // Forms
   const [mcpName, setMcpName] = useState("");
@@ -210,7 +220,7 @@ export default function App() {
       const s = await api.getStatus(activeWorkspace);
       setStatus(s);
       if (!s.initialized) return;
-      const [ag, m, sk, ru, me, pr, se, sn, ws, bk, df, tc, srt, sbs] = await Promise.all([
+      const [ag, m, sk, ru, me, pr, se, sn, ws, bk, df, tc, srt, sbs, sdkList] = await Promise.all([
         api.getAgents(),
         api.listMcps(),
         api.listSkills(),
@@ -225,6 +235,7 @@ export default function App() {
         api.getToolsCache(),
         api.getSkillRuleTargets(),
         api.listSandboxes(),
+        api.listSdks(),
       ]);
       setAgents(ag);
       setMcps(m);
@@ -257,6 +268,7 @@ export default function App() {
       setSkillTargets(srt.skill_targets);
       setRuleTargets(srt.rule_targets);
       setSandboxes(sbs);
+      setSdks(sdkList);
     } catch (e) {
       notify(String(e), "app", "error");
     }
@@ -464,6 +476,7 @@ export default function App() {
       return totalTools > 0 ? String(totalTools) : null;
     }
     if (id === "environments") return sandboxes.length > 0 ? String(sandboxes.length) : null;
+    if (id === "sdks") return sdks.length > 0 ? String(sdks.length) : null;
     if (id === "mcps") return String(status.mcp_count);
     if (id === "skills") return String(status.skill_count);
     if (id === "rules") return String(status.rule_count);
@@ -1240,6 +1253,158 @@ export default function App() {
                         <button
                           onClick={async () => {
                             await api.deleteSandbox(s.id);
+                            refresh();
+                          }}
+                          className="p-1.5 text-rose-400 hover:bg-rose-500/15 rounded-lg cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {tab === "sdks" && (
+                <div className="max-w-4xl mx-auto space-y-4">
+                  <div className="p-4 rounded-xl t3-card space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="text-sm font-semibold text-zinc-100">AI & MCP SDKs</div>
+                        <div className="text-xs text-zinc-400">
+                          Track SDKs used across your projects and expose them to AI agents
+                        </div>
+                      </div>
+                      <button
+                        onClick={async () => {
+                          const found = await api.detectSdks(activeWorkspace);
+                          for (const s of found) {
+                            await api.saveSdk({
+                              id: s.id,
+                              name: s.name,
+                              language: s.language,
+                              package: s.package,
+                              envKey: s.env_key ?? null,
+                              notes: s.notes ?? null,
+                            });
+                          }
+                          notify(`Detected and saved ${found.length} SDK(s)`, "sdk", "ok");
+                          refresh();
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold cursor-pointer"
+                      >
+                        Detect Workspace SDKs
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {SDK_CATALOG.map((preset) => {
+                        const exists = sdks.some((s) => s.id === preset.id);
+                        return (
+                          <button
+                            key={preset.id}
+                            disabled={exists}
+                            onClick={async () => {
+                              await api.saveSdk({
+                                id: preset.id,
+                                name: preset.name,
+                                language: preset.language,
+                                package: preset.package,
+                                envKey: preset.envKey ?? null,
+                                notes: null,
+                              });
+                              notify(`Added SDK '${preset.name}'`, "sdk", "ok");
+                              refresh();
+                            }}
+                            className={`px-2 py-0.5 rounded text-[11px] border font-mono ${
+                              exists
+                                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
+                                : "bg-[#0b0b0d] border-[#25252b] text-zinc-300 cursor-pointer"
+                            }`}
+                          >
+                            {exists ? `✓ ${preset.package}` : `+ ${preset.package}`}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <input
+                        value={sdkId}
+                        onChange={(e) => setSdkId(e.target.value)}
+                        placeholder="ID"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs w-24"
+                      />
+                      <input
+                        value={sdkName}
+                        onChange={(e) => setSdkName(e.target.value)}
+                        placeholder="Name"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs flex-1 min-w-28"
+                      />
+                      <input
+                        value={sdkPkg}
+                        onChange={(e) => setSdkPkg(e.target.value)}
+                        placeholder="Package (e.g. openai)"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs flex-1 min-w-32"
+                      />
+                      <select
+                        value={sdkLang}
+                        onChange={(e) => setSdkLang(e.target.value as SdkLanguage)}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs"
+                      >
+                        <option value="type-script">TypeScript</option>
+                        <option value="python">Python</option>
+                        <option value="rust">Rust</option>
+                        <option value="go">Go</option>
+                        <option value="other">Other</option>
+                      </select>
+                      <input
+                        value={sdkEnvKey}
+                        onChange={(e) => setSdkEnvKey(e.target.value)}
+                        placeholder="Env key (opt)"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs w-32"
+                      />
+                      <button
+                        onClick={async () => {
+                          if (!sdkId.trim() || !sdkName.trim() || !sdkPkg.trim()) return;
+                          await api.saveSdk({
+                            id: sdkId.trim(),
+                            name: sdkName.trim(),
+                            language: sdkLang,
+                            package: sdkPkg.trim(),
+                            envKey: sdkEnvKey.trim() || null,
+                            notes: null,
+                          });
+                          setSdkId("");
+                          setSdkName("");
+                          setSdkPkg("");
+                          setSdkEnvKey("");
+                          refresh();
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#1c1c21] border border-[#2a2a32] text-xs cursor-pointer"
+                      >
+                        + Add SDK
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    {sdks.map((s) => (
+                      <div key={s.id} className="p-4 rounded-xl t3-card flex items-center justify-between">
+                        <div>
+                          <div className="text-sm font-semibold flex items-center gap-2">
+                            {s.name}
+                            <span className="text-[10px] px-2 py-0.5 rounded bg-white/5 border border-[#27272d] font-mono text-zinc-300">
+                              {s.language}
+                            </span>
+                          </div>
+                          <div className="text-xs font-mono text-zinc-500 mt-0.5">
+                            {s.package} {s.env_key ? `· env: ${s.env_key}` : ""} {s.notes ? `· ${s.notes}` : ""}
+                          </div>
+                        </div>
+                        <button
+                          onClick={async () => {
+                            await api.deleteSdk(s.id);
                             refresh();
                           }}
                           className="p-1.5 text-rose-400 hover:bg-rose-500/15 rounded-lg cursor-pointer"

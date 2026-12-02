@@ -8,11 +8,12 @@ use std::fs;
 use std::path::PathBuf;
 
 use specbox_core::{
-    backup_init, backup_pull, backup_push, build_full_context, detect_environments, doctor,
-    import_from_targets, install_skill_from_git, list_secret_keys, list_snapshots,
-    load_environments, probe_mcp, remove_sandbox, remove_secret, rollback_snapshot,
-    serve_mcp_stdio, set_secret, sync_all, upsert_sandbox, EnvKind, McpServer, MemoryScope,
-    Profile, SandboxEnv, Store, TargetId,
+    backup_init, backup_pull, backup_push, build_full_context, detect_environments,
+    detect_workspace_sdks, doctor, import_from_targets, install_skill_from_git, list_secret_keys,
+    list_snapshots, load_environments, load_sdks, probe_mcp, remove_sandbox, remove_sdk,
+    remove_secret, rollback_snapshot, serve_mcp_stdio, set_secret, sync_all, upsert_sandbox,
+    upsert_sdk, EnvKind, McpServer, MemoryScope, Profile, SandboxEnv, SdkEntry, SdkLanguage,
+    Store, TargetId,
 };
 
 #[derive(Parser)]
@@ -115,6 +116,11 @@ enum Commands {
     Env {
         #[command(subcommand)]
         action: EnvCmd,
+    },
+    /// Manage AI and development SDKs
+    Sdk {
+        #[command(subcommand)]
+        action: SdkCmd,
     },
     /// Run SpecBox as a stdio MCP server so AI agents can introspect your stack
     McpServer,
@@ -308,6 +314,28 @@ enum EnvCmd {
         notes: Option<String>,
     },
     /// Remove a sandbox environment
+    Remove { id: String },
+}
+
+#[derive(Subcommand)]
+enum SdkCmd {
+    /// List configured SDKs
+    List,
+    /// Detect AI/MCP SDKs in the current workspace
+    Detect,
+    /// Add or update an SDK
+    Add {
+        id: String,
+        #[arg(long)]
+        name: String,
+        #[arg(long)]
+        package: String,
+        #[arg(long, default_value = "typescript")]
+        lang: String,
+        #[arg(long)]
+        env_key: Option<String>,
+    },
+    /// Remove an SDK
     Remove { id: String },
 }
 
@@ -958,6 +986,60 @@ fn main() -> Result<()> {
                 EnvCmd::Remove { id } => {
                     remove_sandbox(&store, &id)?;
                     println!("{} Removed sandbox '{}'", "✓".green(), id);
+                }
+            }
+        }
+        Commands::Sdk { action } => {
+            let store = resolve_store(cli.root, false)?;
+            match action {
+                SdkCmd::List => {
+                    let data = load_sdks(&store)?;
+                    if data.sdks.is_empty() {
+                        println!("No SDKs configured.");
+                    } else {
+                        for s in data.sdks {
+                            println!("  {} ({:?})  pkg: {}", s.name.bold(), s.language, s.package);
+                        }
+                    }
+                }
+                SdkCmd::Detect => {
+                    let cwd = std::env::current_dir()?;
+                    let found = detect_workspace_sdks(&cwd);
+                    if found.is_empty() {
+                        println!("No known AI/MCP SDKs detected in {}", cwd.display());
+                    } else {
+                        for s in found {
+                            println!("  {} {} ({})", "+".green(), s.name, s.package);
+                        }
+                    }
+                }
+                SdkCmd::Add { id, name, package, lang, env_key } => {
+                    let language = match lang.to_ascii_lowercase().as_str() {
+                        "python" | "py" => SdkLanguage::Python,
+                        "rust" | "rs" => SdkLanguage::Rust,
+                        "go" => SdkLanguage::Go,
+                        "other" => SdkLanguage::Other,
+                        _ => SdkLanguage::TypeScript,
+                    };
+                    upsert_sdk(
+                        &store,
+                        SdkEntry {
+                            id: id.clone(),
+                            name,
+                            language,
+                            package,
+                            version: None,
+                            docs_url: None,
+                            env_key,
+                            notes: None,
+                            enabled: true,
+                        },
+                    )?;
+                    println!("{} Saved SDK '{}'", "✓".green(), id);
+                }
+                SdkCmd::Remove { id } => {
+                    remove_sdk(&store, &id)?;
+                    println!("{} Removed SDK '{}'", "✓".green(), id);
                 }
             }
         }

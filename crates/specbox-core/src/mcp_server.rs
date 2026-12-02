@@ -8,6 +8,7 @@ use crate::environments::{detect_environments, load_environments, EnvDiscoveryRe
 use crate::error::Result;
 use crate::models::{McpServer, MemoryEntry, RuleEntry, SkillEntry};
 use crate::probe::{load_tools_cache, ProbeResult};
+use crate::sdks::{load_sdks, SdkEntry};
 use crate::store::Store;
 use crate::sync::{inspect_agents, AgentStatus};
 
@@ -23,6 +24,7 @@ pub struct SpecBoxContext {
     pub memories: Vec<MemoryEntry>,
     pub sandboxes: Vec<SandboxEnv>,
     pub detected_environments: EnvDiscoveryReport,
+    pub sdks: Vec<SdkEntry>,
 }
 
 /// Builds a complete machine-readable snapshot of the user's AI stack for agents or scripts.
@@ -38,6 +40,7 @@ pub fn build_full_context(
     let cached_tools = load_tools_cache(store)?;
     let sandboxes = load_environments(store)?.sandboxes;
     let detected_environments = detect_environments();
+    let sdks = load_sdks(store)?.sdks;
 
     Ok(SpecBoxContext {
         active_profile: bundle.profile_name,
@@ -54,6 +57,7 @@ pub fn build_full_context(
         memories: bundle.memories,
         sandboxes,
         detected_environments,
+        sdks,
     })
 }
 
@@ -185,6 +189,11 @@ fn tool_definitions() -> Value {
             "name": "specbox_list_environments",
             "description": "List managed sandboxes (Docker, WSL, Worktree, Local) and detected development runtimes.",
             "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "specbox_list_sdks",
+            "description": "List AI and MCP SDKs configured or detected in SpecBox.",
+            "inputSchema": { "type": "object", "properties": {} }
         }
     ])
 }
@@ -240,6 +249,7 @@ fn handle_tool_call(store: &Store, home_dir: &Path, name: &str, args: &Value) ->
             "sandboxes": load_environments(store)?.sandboxes,
             "detected": detect_environments(),
         })),
+        "specbox_list_sdks" => Ok(serde_json::to_value(load_sdks(store)?.sdks)?),
         other => Err(crate::error::SpecBoxError::NotFound(format!(
             "unknown tool '{other}'"
         ))),

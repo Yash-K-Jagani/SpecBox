@@ -5,13 +5,14 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use specbox_core::{
-    backup_init, backup_pull, backup_push, backup_status, detect_environments, doctor,
-    import_from_targets, inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots,
-    load_environments, load_tools_cache, preview_sync_diffs, probe_mcp, remove_sandbox,
-    remove_secret, rollback_snapshot, save_tools_cache_entry, set_secret, sync_all,
-    upsert_sandbox, AgentStatus, BackupStatus, CustomTarget, EnvDiscoveryReport, EnvKind, FileDiff,
-    McpConfigFormat, McpServer, MemoryEntry, MemoryScope, ProbeResult, Profile, RuleEntry,
-    SandboxEnv, SkillEntry, SnapshotInfo, Store, TargetId,
+    backup_init, backup_pull, backup_push, backup_status, detect_environments,
+    detect_workspace_sdks, doctor, import_from_targets, inspect_agents, install_skill_from_git,
+    list_secret_keys, list_snapshots, load_environments, load_sdks, load_tools_cache,
+    preview_sync_diffs, probe_mcp, remove_sandbox, remove_sdk, remove_secret, rollback_snapshot,
+    save_tools_cache_entry, set_secret, sync_all, upsert_sandbox, upsert_sdk, AgentStatus,
+    BackupStatus, CustomTarget, EnvDiscoveryReport, EnvKind, FileDiff, McpConfigFormat, McpServer,
+    MemoryEntry, MemoryScope, ProbeResult, Profile, RuleEntry, SandboxEnv, SdkEntry, SdkLanguage,
+    SkillEntry, SnapshotInfo, Store, TargetId,
 };
 
 #[derive(Serialize)]
@@ -662,6 +663,53 @@ fn register_self_mcp() -> Result<(), String> {
 }
 
 #[tauri::command]
+fn list_sdks() -> Result<Vec<SdkEntry>, String> {
+    load_sdks(&open_store()?)
+        .map(|s| s.sdks)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn detect_sdks(workspace: Option<String>) -> Vec<SdkEntry> {
+    let dir = workspace
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."));
+    detect_workspace_sdks(&dir)
+}
+
+#[tauri::command]
+fn save_sdk(
+    id: String,
+    name: String,
+    language: SdkLanguage,
+    package: String,
+    env_key: Option<String>,
+    notes: Option<String>,
+) -> Result<(), String> {
+    upsert_sdk(
+        &open_store()?,
+        SdkEntry {
+            id,
+            name,
+            language,
+            package,
+            version: None,
+            docs_url: None,
+            env_key: env_key.filter(|s| !s.trim().is_empty()),
+            notes: notes.filter(|s| !s.trim().is_empty()),
+            enabled: true,
+        },
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_sdk(id: String) -> Result<(), String> {
+    remove_sdk(&open_store()?, &id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn list_secrets() -> Result<Vec<String>, String> {
     list_secret_keys(&open_store()?).map_err(|e| e.to_string())
 }
@@ -773,6 +821,10 @@ fn main() {
             save_sandbox,
             delete_sandbox,
             register_self_mcp,
+            list_sdks,
+            detect_sdks,
+            save_sdk,
+            delete_sdk,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpecBox desktop app");
