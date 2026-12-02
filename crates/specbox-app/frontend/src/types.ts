@@ -16,6 +16,30 @@ export interface BackupStatus {
   dirty_files: number;
 }
 
+export type EnvKind = "local" | "docker" | "wsl" | "worktree" | "devcontainer" | "custom";
+
+export interface SandboxEnv {
+  id: string;
+  name: string;
+  kind: EnvKind;
+  path?: string | null;
+  target?: string | null;
+  notes?: string | null;
+  env: Record<string, string>;
+  enabled: boolean;
+}
+
+export interface DetectedRuntime {
+  name: string;
+  available: boolean;
+  version?: string | null;
+}
+
+export interface EnvDiscoveryReport {
+  runtimes: DetectedRuntime[];
+  discovered_sandboxes: SandboxEnv[];
+}
+
 export interface StatusDto {
   initialized: boolean;
   store_path: string;

@@ -8,9 +8,11 @@ use std::fs;
 use std::path::PathBuf;
 
 use specbox_core::{
-    backup_init, backup_pull, backup_push, doctor, import_from_targets, install_skill_from_git,
-    list_secret_keys, list_snapshots, probe_mcp, remove_secret, rollback_snapshot, set_secret,
-    sync_all, McpServer, MemoryScope, Profile, Store, TargetId,
+    backup_init, backup_pull, backup_push, build_full_context, detect_environments, doctor,
+    import_from_targets, install_skill_from_git, list_secret_keys, list_snapshots,
+    load_environments, probe_mcp, remove_sandbox, remove_secret, rollback_snapshot,
+    serve_mcp_stdio, set_secret, sync_all, upsert_sandbox, EnvKind, McpServer, MemoryScope,
+    Profile, SandboxEnv, Store, TargetId,
 };
 
 #[derive(Parser)]
@@ -109,6 +111,17 @@ enum Commands {
         #[arg(long, default_value_t = 2)]
         interval_secs: u64,
     },
+    /// Manage sandboxes and development environments
+    Env {
+        #[command(subcommand)]
+        action: EnvCmd,
+    },
+    /// Run SpecBox as a stdio MCP server so AI agents can introspect your stack
+    McpServer,
+    /// Register SpecBox's built-in MCP server into ~/.specbox/mcps.toml
+    SelfRegister,
+    /// Print full JSON context (MCPs, tools, agents, skills, rules, memory, sandboxes)
+    Context,
 }
 
 #[derive(Subcommand)]
@@ -272,6 +285,30 @@ enum BackupCmd {
     },
     /// Pull latest changes from origin into ~/.specbox
     Pull,
+}
+
+#[derive(Subcommand)]
+enum EnvCmd {
+    /// List configured sandboxes
+    List,
+    /// Detect installed dev runtimes, Docker containers, and WSL distros
+    Detect,
+    /// Add or update a sandbox environment
+    Add {
+        id: String,
+        #[arg(long)]
+        name: String,
+        #[arg(long, default_value = "local")]
+        kind: String,
+        #[arg(long)]
+        path: Option<String>,
+        #[arg(long)]
+        target: Option<String>,
+        #[arg(long)]
+        notes: Option<String>,
+    },
+    /// Remove a sandbox environment
+    Remove { id: String },
 }
 
 fn parse_key_val(s: &str) -> std::result::Result<(String, String), String> {
@@ -862,6 +899,96 @@ fn main() -> Result<()> {
                     }
                 }
             }
+        }
+        Commands::Env { action } => {
+            let store = resolve_store(cli.root, false)?;
+            match action {
+                EnvCmd::List => {
+                    let envs = load_environments(&store)?;
+                    if envs.sandboxes.is_empty() {
+                        println!("No sandboxes configured.");
+                    } else {
+                        for s in envs.sandboxes {
+                            println!(
+                                "  {} ({:?})  target: {}  path: {}",
+                                s.name.bold(),
+                                s.kind,
+                                s.target.as_deref().unwrap_or("-"),
+                                s.path.as_deref().unwrap_or("-")
+                            );
+                        }
+                    }
+                }
+                EnvCmd::Detect => {
+                    let rep = detect_environments();
+                    println!("{}", "Runtimes".bold());
+                    for r in rep.runtimes {
+                        let badge = if r.available { "✓".green() } else { "·".dimmed() };
+                        println!("  {} {:<10} {}", badge, r.name, r.version.as_deref().unwrap_or("not installed"));
+                    }
+                    println!("{}", "Discovered Sandboxes".bold());
+                    for s in rep.discovered_sandboxes {
+                        println!("  • {} ({:?}) {}", s.name.cyan(), s.kind, s.target.as_deref().unwrap_or(""));
+                    }
+                }
+                EnvCmd::Add { id, name, kind, path, target, notes } => {
+                    let k = match kind.to_ascii_lowercase().as_str() {
+                        "docker" => EnvKind::Docker,
+                        "wsl" => EnvKind::Wsl,
+                        "worktree" => EnvKind::Worktree,
+                        "devcontainer" => EnvKind::Devcontainer,
+                        "custom" => EnvKind::Custom,
+                        _ => EnvKind::Local,
+                    };
+                    upsert_sandbox(
+                        &store,
+                        SandboxEnv {
+                            id: id.clone(),
+                            name,
+                            kind: k,
+                            path,
+                            target,
+                            notes,
+                            env: BTreeMap::new(),
+                            enabled: true,
+                        },
+                    )?;
+                    println!("{} Saved sandbox '{}'", "✓".green(), id);
+                }
+                EnvCmd::Remove { id } => {
+                    remove_sandbox(&store, &id)?;
+                    println!("{} Removed sandbox '{}'", "✓".green(), id);
+                }
+            }
+        }
+        Commands::McpServer => {
+            let store = resolve_store(cli.root, false)?;
+            let home = home_dir()?;
+            serve_mcp_stdio(&store, &home)?;
+        }
+        Commands::SelfRegister => {
+            let store = resolve_store(cli.root, false)?;
+            store.upsert_mcp(
+                "specbox",
+                McpServer {
+                    enabled: true,
+                    description: Some("SpecBox introspection server for AI agents (tools, agents, skills, mcps, memory, sandboxes)".into()),
+                    command: Some("specbox".into()),
+                    args: vec!["mcp-server".into()],
+                    env: BTreeMap::new(),
+                    url: None,
+                    headers: BTreeMap::new(),
+                    targets: None,
+                },
+            )?;
+            println!("{} Registered 'specbox' MCP server (`specbox mcp-server`). Run `specbox sync` to expose it to your agents.", "✓".green());
+        }
+        Commands::Context => {
+            let store = resolve_store(cli.root, false)?;
+            let home = home_dir()?;
+            let cwd = std::env::current_dir().ok();
+            let ctx = build_full_context(&store, &home, cwd.as_deref())?;
+            println!("{}", serde_json::to_string_pretty(&ctx)?);
         }
     }
 

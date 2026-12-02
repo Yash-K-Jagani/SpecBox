@@ -1,6 +1,8 @@
 pub mod adapters;
 pub mod backup;
+pub mod environments;
 pub mod error;
+pub mod mcp_server;
 pub mod models;
 pub mod probe;
 pub mod secrets;
@@ -8,7 +10,12 @@ pub mod store;
 pub mod sync;
 
 pub use backup::{backup_init, backup_pull, backup_push, backup_status, install_skill_from_git, BackupStatus};
+pub use environments::{
+    detect_environments, load_environments, remove_sandbox, upsert_sandbox, DetectedRuntime,
+    EnvDiscoveryReport, EnvKind, EnvironmentStore, SandboxEnv,
+};
 pub use error::{Result, SpecBoxError};
+pub use mcp_server::{build_full_context, serve_mcp_stdio, SpecBoxContext};
 pub use models::{
     CustomTarget, GlobalConfig, McpConfigFormat, McpRegistry, McpServer, MemoryEntry, MemoryScope,
     MemoryStore, Profile, ProjectConfig, ResolvedBundle, RuleEntry, SkillEntry, SkillSyncMode,

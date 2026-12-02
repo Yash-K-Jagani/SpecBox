@@ -40,12 +40,15 @@ import type {
   AgentStatus,
   BackupStatus,
   DoctorDto,
+  EnvDiscoveryReport,
+  EnvKind,
   FileDiff,
   McpServer,
   MemoryEntry,
   ProbeResult,
   Profile,
   RuleEntry,
+  SandboxEnv,
   SkillEntry,
   SnapshotInfo,
   StatusDto,
@@ -56,6 +59,7 @@ type TabId =
   | "overview"
   | "agents"
   | "tools"
+  | "environments"
   | "mcps"
   | "skills"
   | "rules"
@@ -75,6 +79,7 @@ const NAV_ITEMS: {
   { id: "overview", code: "SB", badgeColor: "bg-sky-500/20 text-sky-300", label: "Overview", sub: "control-plane" },
   { id: "agents", code: "AG", badgeColor: "bg-emerald-500/20 text-emerald-300", label: "Agents", sub: "10 clients" },
   { id: "tools", code: "TL", badgeColor: "bg-violet-500/20 text-violet-300", label: "Agent Tools", sub: "mcp tools" },
+  { id: "environments", code: "EN", badgeColor: "bg-blue-500/20 text-blue-300", label: "Environments", sub: "sandboxes & runtimes" },
   { id: "mcps", code: "MC", badgeColor: "bg-amber-500/20 text-amber-300", label: "MCPs & Matrix", sub: "servers" },
   { id: "skills", code: "SK", badgeColor: "bg-teal-500/20 text-teal-300", label: "Skills", sub: "SKILL.md" },
   { id: "rules", code: "RL", badgeColor: "bg-indigo-500/20 text-indigo-300", label: "Rules", sub: "instructions" },
@@ -141,6 +146,13 @@ export default function App() {
   const [memSearch, setMemSearch] = useState("");
   const [toolSearch, setToolSearch] = useState("");
   const [probingAll, setProbingAll] = useState(false);
+  const [sandboxes, setSandboxes] = useState<SandboxEnv[]>([]);
+  const [envDiscovery, setEnvDiscovery] = useState<EnvDiscoveryReport | null>(null);
+  const [sbId, setSbId] = useState("");
+  const [sbName, setSbName] = useState("");
+  const [sbKind, setSbKind] = useState<EnvKind>("local");
+  const [sbTarget, setSbTarget] = useState("");
+  const [sbPath, setSbPath] = useState("");
 
   // Forms
   const [mcpName, setMcpName] = useState("");
@@ -198,7 +210,7 @@ export default function App() {
       const s = await api.getStatus(activeWorkspace);
       setStatus(s);
       if (!s.initialized) return;
-      const [ag, m, sk, ru, me, pr, se, sn, ws, bk, df, tc, srt] = await Promise.all([
+      const [ag, m, sk, ru, me, pr, se, sn, ws, bk, df, tc, srt, sbs] = await Promise.all([
         api.getAgents(),
         api.listMcps(),
         api.listSkills(),
@@ -212,6 +224,7 @@ export default function App() {
         api.previewDiffs(activeWorkspace),
         api.getToolsCache(),
         api.getSkillRuleTargets(),
+        api.listSandboxes(),
       ]);
       setAgents(ag);
       setMcps(m);
@@ -243,6 +256,7 @@ export default function App() {
       }
       setSkillTargets(srt.skill_targets);
       setRuleTargets(srt.rule_targets);
+      setSandboxes(sbs);
     } catch (e) {
       notify(String(e), "app", "error");
     }
@@ -449,6 +463,7 @@ export default function App() {
       const totalTools = Object.values(probes).reduce((acc, p) => acc + p.tools.length, 0);
       return totalTools > 0 ? String(totalTools) : null;
     }
+    if (id === "environments") return sandboxes.length > 0 ? String(sandboxes.length) : null;
     if (id === "mcps") return String(status.mcp_count);
     if (id === "skills") return String(status.skill_count);
     if (id === "rules") return String(status.rule_count);
@@ -672,6 +687,18 @@ export default function App() {
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
+                      {!mcps["specbox"] && (
+                        <button
+                          onClick={async () => {
+                            await api.registerSelfMcp();
+                            notify("Registered 'specbox' MCP server so AI agents can query your stack", "mcp", "ok");
+                            refresh();
+                          }}
+                          className="text-xs px-2.5 py-1 rounded-lg bg-[#1c1c21] hover:bg-[#25252c] border border-[#2c2c34] text-zinc-200 cursor-pointer"
+                        >
+                          + Expose SpecBox MCP to Agents
+                        </button>
+                      )}
                       <span
                         className={`text-xs px-2.5 py-1 rounded-full border ${
                           pendingChanges === 0
@@ -1046,6 +1073,182 @@ export default function App() {
                       </div>
                     );
                   })()}
+                </div>
+              )}
+
+              {tab === "environments" && (
+                <div className="max-w-4xl mx-auto space-y-4">
+                  <div className="p-4 rounded-xl t3-card space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="text-sm font-semibold text-zinc-100">
+                          Sandboxes & Development Environments
+                        </div>
+                        <div className="text-xs text-zinc-400">
+                          Manage Docker containers, WSL distros, Git worktrees, and local dev sandboxes
+                        </div>
+                      </div>
+                      <button
+                        onClick={async () => {
+                          const rep = await api.detectEnvs();
+                          setEnvDiscovery(rep);
+                          notify(
+                            `Detected ${rep.runtimes.filter((r) => r.available).length} runtimes and ${rep.discovered_sandboxes.length} sandbox(es)`,
+                            "env",
+                            "ok"
+                          );
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold cursor-pointer"
+                      >
+                        Auto-Detect Environments
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        value={sbId}
+                        onChange={(e) => setSbId(e.target.value)}
+                        placeholder="ID (e.g. api-docker)"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs w-32"
+                      />
+                      <input
+                        value={sbName}
+                        onChange={(e) => setSbName(e.target.value)}
+                        placeholder="Name"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs flex-1 min-w-28"
+                      />
+                      <select
+                        value={sbKind}
+                        onChange={(e) => setSbKind(e.target.value as EnvKind)}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs"
+                      >
+                        <option value="local">Local</option>
+                        <option value="docker">Docker</option>
+                        <option value="wsl">WSL</option>
+                        <option value="worktree">Git Worktree</option>
+                        <option value="devcontainer">DevContainer</option>
+                        <option value="custom">Custom</option>
+                      </select>
+                      <input
+                        value={sbTarget}
+                        onChange={(e) => setSbTarget(e.target.value)}
+                        placeholder="Image / Distro / Runtime"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs flex-1 min-w-32"
+                      />
+                      <input
+                        value={sbPath}
+                        onChange={(e) => setSbPath(e.target.value)}
+                        placeholder="Path (opt)"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs flex-1 min-w-32"
+                      />
+                      <button
+                        onClick={async () => {
+                          if (!sbId.trim() || !sbName.trim()) return;
+                          await api.saveSandbox({
+                            id: sbId.trim(),
+                            name: sbName.trim(),
+                            kind: sbKind,
+                            target: sbTarget.trim() || null,
+                            path: sbPath.trim() || null,
+                            notes: null,
+                          });
+                          setSbId("");
+                          setSbName("");
+                          setSbTarget("");
+                          setSbPath("");
+                          notify(`Saved sandbox '${sbId}'`, "env", "ok");
+                          refresh();
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#1c1c21] border border-[#2a2a32] text-xs cursor-pointer"
+                      >
+                        + Add Sandbox
+                      </button>
+                    </div>
+                  </div>
+
+                  {envDiscovery && (
+                    <div className="t3-card rounded-xl p-4 space-y-3">
+                      <div className="text-xs font-semibold text-zinc-300">Detected Runtimes</div>
+                      <div className="flex flex-wrap gap-2">
+                        {envDiscovery.runtimes.map((r) => (
+                          <span
+                            key={r.name}
+                            className={`text-xs px-2.5 py-1 rounded-md border font-mono ${
+                              r.available
+                                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                : "border-[#27272d] text-zinc-500"
+                            }`}
+                          >
+                            {r.name}: {r.available ? r.version || "ready" : "missing"}
+                          </span>
+                        ))}
+                      </div>
+                      {envDiscovery.discovered_sandboxes.length > 0 && (
+                        <div className="space-y-1.5 pt-2 border-t border-[#222227]">
+                          <div className="text-xs font-semibold text-zinc-300">
+                            Discovered Containers & WSL Distros
+                          </div>
+                          {envDiscovery.discovered_sandboxes.map((d) => (
+                            <div
+                              key={d.id}
+                              className="flex items-center justify-between px-3 py-2 rounded-lg bg-[#0b0b0d] border border-[#222227] text-xs"
+                            >
+                              <div>
+                                <span className="font-semibold text-zinc-200">{d.name}</span>{" "}
+                                <span className="font-mono text-zinc-500">
+                                  ({d.kind}) {d.target}
+                                </span>
+                              </div>
+                              <button
+                                onClick={async () => {
+                                  await api.saveSandbox({
+                                    id: d.id,
+                                    name: d.name,
+                                    kind: d.kind,
+                                    path: d.path ?? null,
+                                    target: d.target ?? null,
+                                    notes: d.notes ?? null,
+                                  });
+                                  notify(`Added '${d.name}' to SpecBox`, "env", "ok");
+                                  refresh();
+                                }}
+                                className="px-2.5 py-1 rounded bg-[#1c1c21] border border-[#2a2a32] text-[11px] cursor-pointer"
+                              >
+                                Import
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    {sandboxes.map((s) => (
+                      <div key={s.id} className="p-4 rounded-xl t3-card flex items-center justify-between">
+                        <div>
+                          <div className="text-sm font-semibold flex items-center gap-2">
+                            {s.name}
+                            <span className="text-[10px] px-2 py-0.5 rounded bg-white/5 border border-[#27272d] font-mono text-zinc-300">
+                              {s.kind}
+                            </span>
+                          </div>
+                          <div className="text-xs font-mono text-zinc-500 mt-0.5">
+                            {s.target || "-"} {s.path ? `· ${s.path}` : ""} {s.notes ? `· ${s.notes}` : ""}
+                          </div>
+                        </div>
+                        <button
+                          onClick={async () => {
+                            await api.deleteSandbox(s.id);
+                            refresh();
+                          }}
+                          className="p-1.5 text-rose-400 hover:bg-rose-500/15 rounded-lg cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 

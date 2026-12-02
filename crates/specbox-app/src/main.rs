@@ -5,12 +5,13 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use specbox_core::{
-    backup_init, backup_pull, backup_push, backup_status, doctor, import_from_targets,
-    inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, load_tools_cache,
-    preview_sync_diffs, probe_mcp, remove_secret, rollback_snapshot, save_tools_cache_entry,
-    set_secret, sync_all, AgentStatus, BackupStatus, CustomTarget, FileDiff, McpConfigFormat,
-    McpServer, MemoryEntry, MemoryScope, ProbeResult, Profile, RuleEntry, SkillEntry, SnapshotInfo,
-    Store, TargetId,
+    backup_init, backup_pull, backup_push, backup_status, detect_environments, doctor,
+    import_from_targets, inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots,
+    load_environments, load_tools_cache, preview_sync_diffs, probe_mcp, remove_sandbox,
+    remove_secret, rollback_snapshot, save_tools_cache_entry, set_secret, sync_all,
+    upsert_sandbox, AgentStatus, BackupStatus, CustomTarget, EnvDiscoveryReport, EnvKind, FileDiff,
+    McpConfigFormat, McpServer, MemoryEntry, MemoryScope, ProbeResult, Profile, RuleEntry,
+    SandboxEnv, SkillEntry, SnapshotInfo, Store, TargetId,
 };
 
 #[derive(Serialize)]
@@ -597,6 +598,70 @@ fn api_backup_pull() -> Result<String, String> {
 }
 
 #[tauri::command]
+fn list_sandboxes() -> Result<Vec<SandboxEnv>, String> {
+    load_environments(&open_store()?)
+        .map(|e| e.sandboxes)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn detect_envs() -> EnvDiscoveryReport {
+    detect_environments()
+}
+
+#[tauri::command]
+fn save_sandbox(
+    id: String,
+    name: String,
+    kind: EnvKind,
+    path: Option<String>,
+    target: Option<String>,
+    notes: Option<String>,
+) -> Result<(), String> {
+    upsert_sandbox(
+        &open_store()?,
+        SandboxEnv {
+            id,
+            name,
+            kind,
+            path: path.filter(|s| !s.trim().is_empty()),
+            target: target.filter(|s| !s.trim().is_empty()),
+            notes: notes.filter(|s| !s.trim().is_empty()),
+            env: BTreeMap::new(),
+            enabled: true,
+        },
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_sandbox(id: String) -> Result<(), String> {
+    remove_sandbox(&open_store()?, &id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn register_self_mcp() -> Result<(), String> {
+    open_store()?
+        .upsert_mcp(
+            "specbox",
+            McpServer {
+                enabled: true,
+                description: Some(
+                    "SpecBox introspection MCP server (tools, agents, skills, mcps, memory, sandboxes)"
+                        .into(),
+                ),
+                command: Some("specbox".into()),
+                args: vec!["mcp-server".into()],
+                env: BTreeMap::new(),
+                url: None,
+                headers: BTreeMap::new(),
+                targets: None,
+            },
+        )
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn list_secrets() -> Result<Vec<String>, String> {
     list_secret_keys(&open_store()?).map_err(|e| e.to_string())
 }
@@ -703,6 +768,11 @@ fn main() {
             api_backup_init,
             api_backup_push,
             api_backup_pull,
+            list_sandboxes,
+            detect_envs,
+            save_sandbox,
+            delete_sandbox,
+            register_self_mcp,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpecBox desktop app");

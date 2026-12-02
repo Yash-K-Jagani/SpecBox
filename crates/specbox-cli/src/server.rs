@@ -12,11 +12,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use specbox_core::{
-    backup_init, backup_pull, backup_push, backup_status, doctor, import_from_targets,
-    inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, load_tools_cache,
-    preview_sync_diffs, probe_mcp, remove_secret, rollback_snapshot, save_tools_cache_entry,
-    set_secret, sync_all, CustomTarget, McpConfigFormat, McpServer, MemoryScope, Profile, Store,
-    TargetId,
+    backup_init, backup_pull, backup_push, backup_status, detect_environments, doctor,
+    import_from_targets, inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots,
+    load_environments, load_tools_cache, preview_sync_diffs, probe_mcp, remove_sandbox,
+    remove_secret, rollback_snapshot, save_tools_cache_entry, set_secret, sync_all,
+    upsert_sandbox, CustomTarget, EnvKind, McpConfigFormat, McpServer, MemoryScope, Profile,
+    SandboxEnv, Store, TargetId,
 };
 
 static FRONTEND_DIST: Dir = include_dir!("$CARGO_MANIFEST_DIR/../specbox-app/frontend/dist");
@@ -108,6 +109,11 @@ pub async fn run_server(root: Option<PathBuf>, port: u16) -> anyhow::Result<()> 
         .route("/api/backup_init", post(api_backup_init_route))
         .route("/api/backup_push", post(api_backup_push_route))
         .route("/api/backup_pull", post(api_backup_pull_route))
+        .route("/api/list_sandboxes", post(api_list_sandboxes))
+        .route("/api/detect_envs", post(api_detect_envs))
+        .route("/api/save_sandbox", post(api_save_sandbox))
+        .route("/api/delete_sandbox", post(api_delete_sandbox))
+        .route("/api/register_self_mcp", post(api_register_self_mcp))
         .route("/", get(serve_index))
         .route("/{*path}", get(serve_static))
         .with_state(state);
@@ -585,4 +591,60 @@ async fn api_backup_push_route(State(s): State<Arc<AppState>>, Json(r): Json<Msg
 
 async fn api_backup_pull_route(State(s): State<Arc<AppState>>) -> Result<Json<String>, (StatusCode, String)> {
     Ok(Json(backup_pull(&s.open_store()?).map_err(err500)?))
+}
+
+async fn api_list_sandboxes(State(s): State<Arc<AppState>>) -> Result<Json<Vec<SandboxEnv>>, (StatusCode, String)> {
+    Ok(Json(load_environments(&s.open_store()?).map_err(err500)?.sandboxes))
+}
+
+async fn api_detect_envs() -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    Ok(Json(serde_json::to_value(detect_environments()).map_err(err500)?))
+}
+
+#[derive(Deserialize)]
+struct SaveSandboxReq {
+    id: String,
+    name: String,
+    kind: EnvKind,
+    path: Option<String>,
+    target: Option<String>,
+    notes: Option<String>,
+}
+async fn api_save_sandbox(State(s): State<Arc<AppState>>, Json(r): Json<SaveSandboxReq>) -> Result<Json<()>, (StatusCode, String)> {
+    upsert_sandbox(
+        &s.open_store()?,
+        SandboxEnv {
+            id: r.id,
+            name: r.name,
+            kind: r.kind,
+            path: r.path.filter(|x| !x.trim().is_empty()),
+            target: r.target.filter(|x| !x.trim().is_empty()),
+            notes: r.notes.filter(|x| !x.trim().is_empty()),
+            env: BTreeMap::new(),
+            enabled: true,
+        },
+    ).map_err(err500)?;
+    Ok(Json(()))
+}
+
+async fn api_delete_sandbox(State(s): State<Arc<AppState>>, Json(r): Json<IdReq>) -> Result<Json<()>, (StatusCode, String)> {
+    remove_sandbox(&s.open_store()?, &r.id).map_err(err500)?;
+    Ok(Json(()))
+}
+
+async fn api_register_self_mcp(State(s): State<Arc<AppState>>) -> Result<Json<()>, (StatusCode, String)> {
+    s.open_store()?.upsert_mcp(
+        "specbox",
+        McpServer {
+            enabled: true,
+            description: Some("SpecBox introspection MCP server (tools, agents, skills, mcps, memory, sandboxes)".into()),
+            command: Some("specbox".into()),
+            args: vec!["mcp-server".into()],
+            env: BTreeMap::new(),
+            url: None,
+            headers: BTreeMap::new(),
+            targets: None,
+        },
+    ).map_err(err500)?;
+    Ok(Json(()))
 }

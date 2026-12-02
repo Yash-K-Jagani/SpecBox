@@ -2,12 +2,15 @@ import type {
   AgentStatus,
   BackupStatus,
   DoctorDto,
+  EnvDiscoveryReport,
+  EnvKind,
   FileDiff,
   McpServer,
   MemoryEntry,
   ProbeResult,
   Profile,
   RuleEntry,
+  SandboxEnv,
   SkillEntry,
   SnapshotInfo,
   StatusDto,
@@ -184,4 +187,20 @@ export const api = {
     invoke<string>("api_backup_push", { message }),
   backupPull: () =>
     invoke<string>("api_backup_pull"),
+  listSandboxes: () =>
+    invoke<SandboxEnv[]>("list_sandboxes"),
+  detectEnvs: () =>
+    invoke<EnvDiscoveryReport>("detect_envs"),
+  saveSandbox: (payload: {
+    id: string;
+    name: string;
+    kind: EnvKind;
+    path: string | null;
+    target: string | null;
+    notes: string | null;
+  }) => invoke<void>("save_sandbox", payload),
+  deleteSandbox: (id: string) =>
+    invoke<void>("delete_sandbox", { id }),
+  registerSelfMcp: () =>
+    invoke<void>("register_self_mcp"),
 };
