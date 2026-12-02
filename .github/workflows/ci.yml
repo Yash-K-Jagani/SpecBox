@@ -27,6 +27,13 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: crates/specbox-app/frontend/package-lock.json
+      - run: npm --prefix crates/specbox-app/frontend ci
+      - run: npm --prefix crates/specbox-app/frontend run build
       - uses: dtolnay/rust-toolchain@stable
       - name: Install Linux Tauri deps
         if: matrix.os == 'ubuntu-latest'
