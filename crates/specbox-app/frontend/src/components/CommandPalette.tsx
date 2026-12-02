@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Search, Terminal, RefreshCw, Eye, Download, Sparkles } from "lucide-react";
+import { Search, Terminal, RefreshCw, Eye, Sparkles, Command } from "lucide-react";
 
 export interface PaletteItem {
   id: string;
@@ -55,24 +55,24 @@ export function CommandPalette({ open, onClose, items }: Props) {
   };
 
   const iconFor = (group: string) => {
-    if (group === "Actions") return <RefreshCw className="w-4 h-4 text-sky-400" />;
+    if (group === "Actions") return <RefreshCw className="w-4 h-4 text-violet-400" />;
     if (group === "Navigate") return <Terminal className="w-4 h-4 text-zinc-400" />;
-    if (group === "Profiles") return <Sparkles className="w-4 h-4 text-amber-400" />;
+    if (group === "Profiles") return <Sparkles className="w-4 h-4 text-fuchsia-400" />;
     return <Eye className="w-4 h-4 text-zinc-400" />;
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-start justify-center pt-[14vh]"
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-start justify-center pt-[14vh]"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl bg-zinc-900 border border-zinc-800 rounded-xl shadow-2xl overflow-hidden"
+        className="w-full max-w-xl bg-[#12101a] border border-white/10 rounded-2xl shadow-[0_24px_80px_rgba(0,0,0,0.75)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-zinc-800">
-          <Search className="w-4 h-4 text-zinc-400" />
+        <div className="flex items-center gap-3 px-4 py-3.5 border-b border-white/10">
+          <Search className="w-4 h-4 text-violet-400" />
           <input
             autoFocus
             value={query}
@@ -80,16 +80,16 @@ export function CommandPalette({ open, onClose, items }: Props) {
               setQuery(e.target.value);
               setSelectedIdx(0);
             }}
-            placeholder="Type a command, tab, or profile..."
+            placeholder="Jump to agent, MCP, skill, profile, or action..."
             className="w-full bg-transparent text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
           />
-          <kbd className="text-[11px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700">
+          <kbd className="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-zinc-400 border border-white/10 font-mono">
             ESC
           </kbd>
         </div>
         <div className="max-h-80 overflow-y-auto p-1.5">
           {filtered.length === 0 ? (
-            <div className="py-8 text-center text-xs text-zinc-500">
+            <div className="py-10 text-center text-xs text-zinc-500">
               No matching commands
             </div>
           ) : (
@@ -100,28 +100,28 @@ export function CommandPalette({ open, onClose, items }: Props) {
                   item.onSelect();
                   onClose();
                 }}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-left text-sm transition-colors ${
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left text-sm transition-colors cursor-pointer ${
                   idx === selectedIdx
-                    ? "bg-sky-500/15 text-sky-300"
-                    : "text-zinc-200 hover:bg-zinc-800/70"
+                    ? "bg-violet-500/20 text-violet-200 border border-violet-500/30"
+                    : "text-zinc-300 hover:bg-white/5 border border-transparent"
                 }`}
               >
                 <span className="flex items-center gap-2.5">
                   {iconFor(item.group)}
                   <span>{item.label}</span>
                 </span>
-                <span className="text-xs text-zinc-500">
+                <span className="text-[11px] text-zinc-500 font-mono">
                   {item.hint || item.group}
                 </span>
               </button>
             ))
           )}
         </div>
-        <div className="px-4 py-2 border-t border-zinc-800 bg-zinc-950/60 flex items-center justify-between text-[11px] text-zinc-500">
+        <div className="px-4 py-2 border-t border-white/10 bg-[#0b0a10] flex items-center justify-between text-[11px] text-zinc-500">
           <span className="flex items-center gap-1.5">
-            <Download className="w-3 h-3" /> SpecBox Control Plane
+            <Command className="w-3 h-3 text-violet-400" /> SpecBox Command Palette
           </span>
-          <span>↑↓ navigate · ↵ select</span>
+          <span>↑↓ navigate · ↵ run</span>
         </div>
       </div>
     </div>
