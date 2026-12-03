@@ -30,7 +30,16 @@ import {
   Wrench,
 } from "lucide-react";
 import { api } from "./api";
-import { MCP_CATALOG, SDK_CATALOG, SKILL_CATALOG } from "./catalog";
+import {
+  AGENT_CATALOG,
+  ENV_CATALOG,
+  MCP_CATALOG,
+  RULE_CATALOG,
+  SANDBOX_CATALOG,
+  SDK_CATALOG,
+  SKILL_CATALOG,
+  TOOL_CATALOG,
+} from "./catalog";
 import { ActivityConsole, type ActivityLog } from "./components/ActivityConsole";
 import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
 import { DiffDrawer } from "./components/DiffDrawer";
@@ -61,6 +70,7 @@ import type {
 
 type TabId =
   | "overview"
+  | "catalog"
   | "agents"
   | "tools"
   | "environments"
@@ -82,6 +92,7 @@ const NAV_ITEMS: {
   sub: string;
 }[] = [
   { id: "overview", code: "SB", badgeColor: "bg-sky-500/20 text-sky-300", label: "Overview", sub: "control-plane" },
+  { id: "catalog", code: "CT", badgeColor: "bg-fuchsia-500/20 text-fuchsia-300", label: "Catalog", sub: "all presets" },
   { id: "agents", code: "AG", badgeColor: "bg-emerald-500/20 text-emerald-300", label: "Agents", sub: "10 clients" },
   { id: "tools", code: "TL", badgeColor: "bg-violet-500/20 text-violet-300", label: "Agent Tools", sub: "mcp tools" },
   { id: "environments", code: "EN", badgeColor: "bg-blue-500/20 text-blue-300", label: "Environments", sub: "sandboxes & runtimes" },
@@ -168,6 +179,10 @@ export default function App() {
   const [disabledTools, setDisabledTools] = useState<string[]>([]);
   const [securityFindings, setSecurityFindings] = useState<SecurityFinding[]>([]);
   const [drifts, setDrifts] = useState<DriftItem[]>([]);
+  const [catalogCat, setCatalogCat] = useState<
+    "all" | "mcps" | "skills" | "rules" | "agents" | "tools" | "sdks" | "environments" | "sandboxes"
+  >("all");
+  const [catalogSearch, setCatalogSearch] = useState("");
 
   // Forms
   const [mcpName, setMcpName] = useState("");
@@ -480,6 +495,18 @@ export default function App() {
 
   const countForTab = (id: TabId): string | null => {
     if (!status) return null;
+    if (id === "catalog") {
+      return String(
+        MCP_CATALOG.length +
+          SKILL_CATALOG.length +
+          RULE_CATALOG.length +
+          AGENT_CATALOG.length +
+          TOOL_CATALOG.length +
+          SDK_CATALOG.length +
+          ENV_CATALOG.length +
+          SANDBOX_CATALOG.length
+      );
+    }
     if (id === "agents") return `${agents.filter((a) => a.detected).length}/${agents.length}`;
     if (id === "tools") {
       const totalTools = Object.values(probes).reduce((acc, p) => acc + p.tools.length, 0);
@@ -2036,6 +2063,35 @@ export default function App() {
                         Create
                       </button>
                     </div>
+                    <div className="p-3 rounded-xl t3-card space-y-2">
+                      <div className="text-[11px] font-medium text-zinc-400">Rule Presets</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {RULE_CATALOG.map((preset) => {
+                          const exists = rules.some((r) => r.name === preset.name);
+                          return (
+                            <button
+                              key={preset.name}
+                              disabled={exists}
+                              title={preset.description}
+                              onClick={async () => {
+                                await api.upsertRule(preset.name, preset.content);
+                                setSelectedRule(preset.name);
+                                notify(`Added rule preset: ${preset.name}`, "rules");
+                                refresh();
+                              }}
+                              className={`px-2 py-1 rounded-md text-[11px] font-mono border ${
+                                exists
+                                  ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-300 opacity-70"
+                                  : "border-[#25252b] bg-[#0b0b0d] text-zinc-300 hover:border-zinc-500 cursor-pointer"
+                              }`}
+                            >
+                              {exists ? "✓ " : "+ "}
+                              {preset.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                     <div className="space-y-1.5">
                       {rules.map((r) => (
                         <div
@@ -2588,6 +2644,485 @@ export default function App() {
                   </div>
                 </div>
               )}
+
+              {tab === "catalog" && (() => {
+                const q = catalogSearch.trim().toLowerCase();
+                const match = (...fields: (string | undefined)[]) =>
+                  !q || fields.some((f) => f && f.toLowerCase().includes(q));
+                const cats: {
+                  id: "all" | "mcps" | "skills" | "rules" | "agents" | "tools" | "sdks" | "environments" | "sandboxes";
+                  label: string;
+                  count: number;
+                }[] = [
+                  {
+                    id: "all",
+                    label: "All",
+                    count:
+                      MCP_CATALOG.length +
+                      SKILL_CATALOG.length +
+                      RULE_CATALOG.length +
+                      AGENT_CATALOG.length +
+                      TOOL_CATALOG.length +
+                      SDK_CATALOG.length +
+                      ENV_CATALOG.length +
+                      SANDBOX_CATALOG.length,
+                  },
+                  { id: "mcps", label: "MCPs", count: MCP_CATALOG.length },
+                  { id: "skills", label: "Skills", count: SKILL_CATALOG.length },
+                  { id: "rules", label: "Rules", count: RULE_CATALOG.length },
+                  { id: "agents", label: "Agents", count: AGENT_CATALOG.length },
+                  { id: "tools", label: "Tools", count: TOOL_CATALOG.length },
+                  { id: "sdks", label: "SDKs", count: SDK_CATALOG.length },
+                  { id: "environments", label: "Environments", count: ENV_CATALOG.length },
+                  { id: "sandboxes", label: "Sandboxes", count: SANDBOX_CATALOG.length },
+                ];
+                const show = (c: typeof catalogCat) => catalogCat === "all" || catalogCat === c;
+
+                return (
+                  <div className="max-w-5xl mx-auto space-y-5">
+                    <div className="t3-card rounded-xl p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <h2 className="text-sm font-semibold text-zinc-100">SpecBox Curated Catalog</h2>
+                          <p className="text-xs text-zinc-400">
+                            1-click install presets for MCPs, Skills, Rules, Agents, Tools, SDKs, Environments & Sandboxes
+                          </p>
+                        </div>
+                        <div className="relative w-full sm:w-64">
+                          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            value={catalogSearch}
+                            onChange={(e) => setCatalogSearch(e.target.value)}
+                            placeholder="Filter catalog..."
+                            className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs text-zinc-200"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {cats.map((c) => (
+                          <button
+                            key={c.id}
+                            onClick={() => setCatalogCat(c.id)}
+                            className={`px-2.5 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer border ${
+                              catalogCat === c.id
+                                ? "bg-zinc-100 text-zinc-950 border-zinc-100"
+                                : "bg-[#0b0b0d] text-zinc-400 border-[#222227] hover:text-zinc-200"
+                            }`}
+                          >
+                            <span>{c.label}</span>
+                            <span className="text-[10px] font-mono opacity-75">{c.count}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {show("mcps") && (() => {
+                      const items = MCP_CATALOG.filter((m) => match(m.name, m.description, m.command, ...m.args));
+                      if (items.length === 0) return null;
+                      return (
+                        <section className="space-y-2.5">
+                          <div className="text-xs font-semibold text-amber-300 uppercase tracking-wider">
+                            MCP Servers ({items.length})
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {items.map((m) => {
+                              const installed = Boolean(mcps[m.name]);
+                              return (
+                                <div key={m.name} className="t3-card rounded-xl p-3.5 flex items-start justify-between gap-3">
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="text-xs font-semibold text-zinc-100 font-mono">{m.name}</div>
+                                    <div className="text-xs text-zinc-400">{m.description}</div>
+                                    <div className="text-[11px] font-mono text-zinc-500 truncate">
+                                      {m.command} {m.args.join(" ")}
+                                    </div>
+                                  </div>
+                                  <button
+                                    disabled={installed}
+                                    onClick={async () => {
+                                      await api.upsertMcp({
+                                        name: m.name,
+                                        command: m.command,
+                                        args: m.args,
+                                        env: m.env,
+                                        url: null,
+                                        headers: undefined,
+                                        description: m.description,
+                                      });
+                                      notify(`Installed MCP: ${m.name}`, "catalog");
+                                      refresh();
+                                    }}
+                                    className={`px-2.5 py-1 rounded-md text-xs font-medium shrink-0 ${
+                                      installed
+                                        ? "bg-emerald-500/15 text-emerald-300"
+                                        : "bg-zinc-100 text-zinc-950 hover:bg-white cursor-pointer"
+                                    }`}
+                                  >
+                                    {installed ? "Added" : "Install"}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      );
+                    })()}
+
+                    {show("skills") && (() => {
+                      const items = SKILL_CATALOG.filter((s) => match(s.name, s.description));
+                      if (items.length === 0) return null;
+                      return (
+                        <section className="space-y-2.5">
+                          <div className="text-xs font-semibold text-teal-300 uppercase tracking-wider">
+                            Skills ({items.length})
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {items.map((s) => {
+                              const installed = skills.some((x) => x.name === s.name);
+                              return (
+                                <div key={s.name} className="t3-card rounded-xl p-3.5 flex items-start justify-between gap-3">
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="text-xs font-semibold text-zinc-100 font-mono">{s.name}</div>
+                                    <div className="text-xs text-zinc-400">{s.description}</div>
+                                  </div>
+                                  <button
+                                    disabled={installed}
+                                    onClick={async () => {
+                                      await api.createSkill(s.name, s.description);
+                                      await api.writeSkillContent(s.name, s.content);
+                                      notify(`Installed skill: ${s.name}`, "catalog");
+                                      refresh();
+                                    }}
+                                    className={`px-2.5 py-1 rounded-md text-xs font-medium shrink-0 ${
+                                      installed
+                                        ? "bg-emerald-500/15 text-emerald-300"
+                                        : "bg-zinc-100 text-zinc-950 hover:bg-white cursor-pointer"
+                                    }`}
+                                  >
+                                    {installed ? "Added" : "Install"}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      );
+                    })()}
+
+                    {show("rules") && (() => {
+                      const items = RULE_CATALOG.filter((r) => match(r.name, r.description));
+                      if (items.length === 0) return null;
+                      return (
+                        <section className="space-y-2.5">
+                          <div className="text-xs font-semibold text-indigo-300 uppercase tracking-wider">
+                            Rules ({items.length})
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {items.map((r) => {
+                              const installed = rules.some((x) => x.name === r.name);
+                              return (
+                                <div key={r.name} className="t3-card rounded-xl p-3.5 flex items-start justify-between gap-3">
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="text-xs font-semibold text-zinc-100 font-mono">{r.name}</div>
+                                    <div className="text-xs text-zinc-400">{r.description}</div>
+                                  </div>
+                                  <button
+                                    disabled={installed}
+                                    onClick={async () => {
+                                      await api.upsertRule(r.name, r.content);
+                                      notify(`Added rule: ${r.name}`, "catalog");
+                                      refresh();
+                                    }}
+                                    className={`px-2.5 py-1 rounded-md text-xs font-medium shrink-0 ${
+                                      installed
+                                        ? "bg-emerald-500/15 text-emerald-300"
+                                        : "bg-zinc-100 text-zinc-950 hover:bg-white cursor-pointer"
+                                    }`}
+                                  >
+                                    {installed ? "Added" : "Add"}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      );
+                    })()}
+
+                    {show("agents") && (() => {
+                      const items = AGENT_CATALOG.filter((a) =>
+                        match(a.id, a.displayName, a.description, a.mcpConfigPath)
+                      );
+                      if (items.length === 0) return null;
+                      return (
+                        <section className="space-y-2.5">
+                          <div className="text-xs font-semibold text-emerald-300 uppercase tracking-wider">
+                            Agent Adapters ({items.length})
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {items.map((a) => {
+                              const installed = agents.some((x) => x.id === a.id);
+                              return (
+                                <div key={a.id} className="t3-card rounded-xl p-3.5 flex items-start justify-between gap-3">
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-xs font-semibold text-zinc-100">{a.displayName}</span>
+                                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 text-zinc-400">
+                                        {a.mcpFormat}
+                                      </span>
+                                    </div>
+                                    <div className="text-xs text-zinc-400">{a.description}</div>
+                                    <div className="text-[11px] font-mono text-zinc-500 truncate">{a.mcpConfigPath}</div>
+                                  </div>
+                                  <button
+                                    disabled={installed}
+                                    onClick={async () => {
+                                      await api.addCustomTarget({
+                                        id: a.id,
+                                        displayName: a.displayName,
+                                        mcpConfigPath: a.mcpConfigPath,
+                                        mcpFormat: a.mcpFormat,
+                                        skillsDir: a.skillsDir ?? null,
+                                        instructionsFile: a.instructionsFile ?? null,
+                                      });
+                                      notify(`Added agent adapter: ${a.displayName}`, "catalog");
+                                      refresh();
+                                    }}
+                                    className={`px-2.5 py-1 rounded-md text-xs font-medium shrink-0 ${
+                                      installed
+                                        ? "bg-emerald-500/15 text-emerald-300"
+                                        : "bg-zinc-100 text-zinc-950 hover:bg-white cursor-pointer"
+                                    }`}
+                                  >
+                                    {installed ? "Added" : "Add"}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      );
+                    })()}
+
+                    {show("tools") && (() => {
+                      const items = TOOL_CATALOG.filter((t) => match(t.tool, t.mcp, t.category, t.description));
+                      if (items.length === 0) return null;
+                      return (
+                        <section className="space-y-2.5">
+                          <div className="text-xs font-semibold text-violet-300 uppercase tracking-wider">
+                            Curated MCP Tools ({items.length})
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {items.map((t) => {
+                              const key = `${t.mcp}:${t.tool}`;
+                              const isDisabled = disabledTools.includes(key);
+                              const riskColor =
+                                t.risk === "destructive"
+                                  ? "bg-rose-500/15 text-rose-300"
+                                  : t.risk === "write"
+                                  ? "bg-amber-500/15 text-amber-300"
+                                  : "bg-emerald-500/15 text-emerald-300";
+                              return (
+                                <div key={key} className="t3-card rounded-xl p-3.5 flex items-start justify-between gap-3">
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <span className="text-xs font-semibold text-zinc-100 font-mono">{t.tool}</span>
+                                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 text-zinc-400">
+                                        {t.mcp}
+                                      </span>
+                                      <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${riskColor}`}>
+                                        {t.risk}
+                                      </span>
+                                    </div>
+                                    <div className="text-xs text-zinc-400">{t.description}</div>
+                                  </div>
+                                  <button
+                                    onClick={async () => {
+                                      await api.setToolEnabled(t.mcp, t.tool, isDisabled);
+                                      notify(
+                                        `${isDisabled ? "Enabled" : "Disabled"} tool ${key}`,
+                                        "catalog"
+                                      );
+                                      refresh();
+                                    }}
+                                    className={`px-2.5 py-1 rounded-md text-xs font-medium shrink-0 cursor-pointer ${
+                                      isDisabled
+                                        ? "bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                                        : "bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                                    }`}
+                                  >
+                                    {isDisabled ? "Disabled" : "Enabled"}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      );
+                    })()}
+
+                    {show("sdks") && (() => {
+                      const items = SDK_CATALOG.filter((s) =>
+                        match(s.id, s.name, s.language, s.package, s.notes)
+                      );
+                      if (items.length === 0) return null;
+                      return (
+                        <section className="space-y-2.5">
+                          <div className="text-xs font-semibold text-purple-300 uppercase tracking-wider">
+                            AI & MCP SDKs ({items.length})
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {items.map((s) => {
+                              const saved = sdks.some((x) => x.id === s.id);
+                              return (
+                                <div key={s.id} className="t3-card rounded-xl p-3.5 flex items-start justify-between gap-3">
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-xs font-semibold text-zinc-100">{s.name}</span>
+                                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 text-zinc-400">
+                                        {s.language}
+                                      </span>
+                                    </div>
+                                    <div className="text-[11px] font-mono text-zinc-400 truncate">{s.package}</div>
+                                    {s.notes && <div className="text-xs text-zinc-500">{s.notes}</div>}
+                                  </div>
+                                  <button
+                                    disabled={saved}
+                                    onClick={async () => {
+                                      await api.saveSdk({
+                                        id: s.id,
+                                        name: s.name,
+                                        language: s.language,
+                                        package: s.package,
+                                        envKey: s.envKey ?? null,
+                                        notes: s.notes ?? null,
+                                      });
+                                      notify(`Saved SDK: ${s.name}`, "catalog");
+                                      refresh();
+                                    }}
+                                    className={`px-2.5 py-1 rounded-md text-xs font-medium shrink-0 ${
+                                      saved
+                                        ? "bg-emerald-500/15 text-emerald-300"
+                                        : "bg-zinc-100 text-zinc-950 hover:bg-white cursor-pointer"
+                                    }`}
+                                  >
+                                    {saved ? "Saved" : "Add"}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      );
+                    })()}
+
+                    {show("environments") && (() => {
+                      const items = ENV_CATALOG.filter((e) => match(e.id, e.name, e.target, e.notes));
+                      if (items.length === 0) return null;
+                      return (
+                        <section className="space-y-2.5">
+                          <div className="text-xs font-semibold text-blue-300 uppercase tracking-wider">
+                            Development Environments ({items.length})
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {items.map((e) => {
+                              const saved = sandboxes.some((x) => x.id === e.id);
+                              return (
+                                <div key={e.id} className="t3-card rounded-xl p-3.5 flex items-start justify-between gap-3">
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-xs font-semibold text-zinc-100">{e.name}</span>
+                                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 text-zinc-400">
+                                        {e.kind}
+                                      </span>
+                                    </div>
+                                    <div className="text-[11px] font-mono text-zinc-400 truncate">{e.target}</div>
+                                    <div className="text-xs text-zinc-500">{e.notes}</div>
+                                  </div>
+                                  <button
+                                    disabled={saved}
+                                    onClick={async () => {
+                                      await api.saveSandbox({
+                                        id: e.id,
+                                        name: e.name,
+                                        kind: e.kind,
+                                        path: e.path ?? null,
+                                        target: e.target,
+                                        notes: e.notes,
+                                      });
+                                      notify(`Saved environment: ${e.name}`, "catalog");
+                                      refresh();
+                                    }}
+                                    className={`px-2.5 py-1 rounded-md text-xs font-medium shrink-0 ${
+                                      saved
+                                        ? "bg-emerald-500/15 text-emerald-300"
+                                        : "bg-zinc-100 text-zinc-950 hover:bg-white cursor-pointer"
+                                    }`}
+                                  >
+                                    {saved ? "Saved" : "Add"}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      );
+                    })()}
+
+                    {show("sandboxes") && (() => {
+                      const items = SANDBOX_CATALOG.filter((e) => match(e.id, e.name, e.kind, e.target, e.notes));
+                      if (items.length === 0) return null;
+                      return (
+                        <section className="space-y-2.5">
+                          <div className="text-xs font-semibold text-cyan-300 uppercase tracking-wider">
+                            Sandboxes ({items.length})
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {items.map((e) => {
+                              const saved = sandboxes.some((x) => x.id === e.id);
+                              return (
+                                <div key={e.id} className="t3-card rounded-xl p-3.5 flex items-start justify-between gap-3">
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-xs font-semibold text-zinc-100">{e.name}</span>
+                                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 text-zinc-400">
+                                        {e.kind}
+                                      </span>
+                                    </div>
+                                    <div className="text-[11px] font-mono text-zinc-400 truncate">{e.target}</div>
+                                    <div className="text-xs text-zinc-500">{e.notes}</div>
+                                  </div>
+                                  <button
+                                    disabled={saved}
+                                    onClick={async () => {
+                                      await api.saveSandbox({
+                                        id: e.id,
+                                        name: e.name,
+                                        kind: e.kind,
+                                        path: e.path ?? null,
+                                        target: e.target,
+                                        notes: e.notes,
+                                      });
+                                      notify(`Saved sandbox: ${e.name}`, "catalog");
+                                      refresh();
+                                    }}
+                                    className={`px-2.5 py-1 rounded-md text-xs font-medium shrink-0 ${
+                                      saved
+                                        ? "bg-emerald-500/15 text-emerald-300"
+                                        : "bg-zinc-100 text-zinc-950 hover:bg-white cursor-pointer"
+                                    }`}
+                                  >
+                                    {saved ? "Saved" : "Add"}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      );
+                    })()}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Bottom T3-Code Style Command & Capture Bar */}
