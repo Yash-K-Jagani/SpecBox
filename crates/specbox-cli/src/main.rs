@@ -1025,13 +1025,7 @@ fn main() -> Result<()> {
                     }
                 }
                 SdkCmd::Add { id, name, package, lang, env_key } => {
-                    let language = match lang.to_ascii_lowercase().as_str() {
-                        "python" | "py" => SdkLanguage::Python,
-                        "rust" | "rs" => SdkLanguage::Rust,
-                        "go" => SdkLanguage::Go,
-                        "other" => SdkLanguage::Other,
-                        _ => SdkLanguage::TypeScript,
-                    };
+                    let language = SdkLanguage::from_str_lossy(&lang);
                     upsert_sdk(
                         &store,
                         SdkEntry {

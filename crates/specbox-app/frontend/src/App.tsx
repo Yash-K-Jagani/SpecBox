@@ -33,6 +33,7 @@ import { api } from "./api";
 import {
   AGENT_CATALOG,
   ENV_CATALOG,
+  LANGUAGE_OPTIONS,
   MCP_CATALOG,
   RULE_CATALOG,
   SANDBOX_CATALOG,
@@ -1243,9 +1244,18 @@ export default function App() {
 
                   {envDiscovery && (
                     <div className="t3-card rounded-xl p-4 space-y-3">
-                      <div className="text-xs font-semibold text-zinc-300">Detected Runtimes</div>
+                      <div className="flex items-center justify-between">
+                        <div className="text-xs font-semibold text-zinc-300">
+                          Detected Runtimes & Language Toolchains
+                        </div>
+                        <div className="text-[11px] font-mono text-zinc-500">
+                          {envDiscovery.runtimes.filter((r) => r.available).length} / {envDiscovery.runtimes.length} available
+                        </div>
+                      </div>
                       <div className="flex flex-wrap gap-2">
-                        {envDiscovery.runtimes.map((r) => (
+                        {[...envDiscovery.runtimes]
+                          .sort((a, b) => Number(b.available) - Number(a.available))
+                          .map((r) => (
                           <span
                             key={r.name}
                             className={`text-xs px-2.5 py-1 rounded-md border font-mono ${
@@ -1414,11 +1424,11 @@ export default function App() {
                         onChange={(e) => setSdkLang(e.target.value as SdkLanguage)}
                         className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs"
                       >
-                        <option value="type-script">TypeScript</option>
-                        <option value="python">Python</option>
-                        <option value="rust">Rust</option>
-                        <option value="go">Go</option>
-                        <option value="other">Other</option>
+                        {LANGUAGE_OPTIONS.map((lang) => (
+                          <option key={lang.id} value={lang.id}>
+                            {lang.label}
+                          </option>
+                        ))}
                       </select>
                       <input
                         value={sdkEnvKey}

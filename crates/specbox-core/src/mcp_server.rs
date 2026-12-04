@@ -200,6 +200,16 @@ fn tool_definitions() -> Value {
             "name": "specbox_list_sdks",
             "description": "List AI and MCP SDKs configured or detected in SpecBox.",
             "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "specbox_list_languages",
+            "description": "List supported programming languages, detected local language runtimes/compilers, and configured AI/MCP SDKs per language.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "language": { "type": "string", "description": "Optional language filter (e.g. python, rust, go, java, csharp, cpp, ruby, php, swift, kotlin, dart, elixir)" }
+                }
+            }
         }
     ])
 }
@@ -273,6 +283,32 @@ fn handle_tool_call(store: &Store, home_dir: &Path, name: &str, args: &Value) ->
             "detected": detect_environments(),
         })),
         "specbox_list_sdks" => Ok(serde_json::to_value(load_sdks(store)?.sdks)?),
+        "specbox_list_languages" => {
+            let filter = args
+                .get("language")
+                .and_then(|v| v.as_str())
+                .map(crate::sdks::SdkLanguage::from_str_lossy);
+            let sdks = load_sdks(store)?.sdks;
+            let filtered_sdks: Vec<_> = sdks
+                .into_iter()
+                .filter(|s| filter.map_or(true, |lang| s.language == lang))
+                .collect();
+            let detected = detect_environments();
+            let available_runtimes: Vec<_> = detected
+                .runtimes
+                .into_iter()
+                .filter(|r| r.available)
+                .collect();
+            Ok(json!({
+                "supported_languages": [
+                    "type-script", "java-script", "python", "rust", "go",
+                    "java", "c-sharp", "cpp", "ruby", "php", "swift",
+                    "kotlin", "dart", "elixir", "other"
+                ],
+                "available_runtimes": available_runtimes,
+                "sdks": filtered_sdks,
+            }))
+        }
         other => Err(crate::error::SpecBoxError::NotFound(format!(
             "unknown tool '{other}'"
         ))),

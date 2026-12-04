@@ -97,15 +97,34 @@ pub fn remove_sandbox(store: &Store, id: &str) -> Result<()> {
     save_environments(store, &data)
 }
 
-/// Detects installed dev runtimes (git, rustc, node, python, docker, wsl)
+/// Detects installed dev runtimes & programming language toolchains
 /// and discovers local Docker containers / WSL distros.
 pub fn detect_environments() -> EnvDiscoveryReport {
     let checks = [
         ("git", &["--version"][..]),
+        ("node", &["--version"][..]),
+        ("npm", &["--version"][..]),
+        ("bun", &["--version"][..]),
+        ("deno", &["--version"][..]),
+        ("python", &["--version"][..]),
+        ("uv", &["--version"][..]),
         ("rustc", &["--version"][..]),
         ("cargo", &["--version"][..]),
-        ("node", &["--version"][..]),
-        ("python", &["--version"][..]),
+        ("go", &["version"][..]),
+        ("java", &["--version"][..]),
+        ("mvn", &["--version"][..]),
+        ("gradle", &["--version"][..]),
+        ("dotnet", &["--version"][..]),
+        ("gcc", &["--version"][..]),
+        ("clang", &["--version"][..]),
+        ("cmake", &["--version"][..]),
+        ("ruby", &["--version"][..]),
+        ("php", &["--version"][..]),
+        ("swift", &["--version"][..]),
+        ("kotlinc", &["-version"][..]),
+        ("dart", &["--version"][..]),
+        ("elixir", &["--version"][..]),
+        ("zig", &["version"][..]),
         ("docker", &["--version"][..]),
         ("wsl", &["--version"][..]),
     ];

@@ -378,3 +378,41 @@ fn test_drift_detection_and_snapshot_pruning() {
     assert_eq!(prune_snapshots(&store, 0).unwrap(), 1);
     assert!(list_snapshots(&store).unwrap().is_empty());
 }
+
+#[test]
+fn test_polyglot_sdk_detection_and_language_parsing() {
+    use specbox_core::{detect_workspace_sdks, SdkLanguage};
+
+    assert_eq!(SdkLanguage::from_str_lossy("c#"), SdkLanguage::CSharp);
+    assert_eq!(SdkLanguage::from_str_lossy("dotnet"), SdkLanguage::CSharp);
+    assert_eq!(SdkLanguage::from_str_lossy("c++"), SdkLanguage::Cpp);
+    assert_eq!(SdkLanguage::from_str_lossy("java"), SdkLanguage::Java);
+    assert_eq!(SdkLanguage::from_str_lossy("kotlin"), SdkLanguage::Kotlin);
+    assert_eq!(SdkLanguage::from_str_lossy("swift"), SdkLanguage::Swift);
+    assert_eq!(SdkLanguage::from_str_lossy("dart"), SdkLanguage::Dart);
+    assert_eq!(SdkLanguage::from_str_lossy("elixir"), SdkLanguage::Elixir);
+    assert_eq!(SdkLanguage::from_str_lossy("ruby"), SdkLanguage::Ruby);
+    assert_eq!(SdkLanguage::from_str_lossy("php"), SdkLanguage::Php);
+
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("go.mod"), "require github.com/mark3labs/mcp-go v0.1.0\n").unwrap();
+    fs::write(root.join("pom.xml"), "<dependency><groupId>io.modelcontextprotocol</groupId></dependency>\n").unwrap();
+    fs::write(root.join("app.csproj"), "<PackageReference Include=\"ModelContextProtocol\" />\n").unwrap();
+    fs::write(root.join("Gemfile"), "gem 'ruby-openai'\n").unwrap();
+    fs::write(root.join("composer.json"), "{\"require\":{\"php-mcp/server\":\"^1.0\"}}\n").unwrap();
+    fs::write(root.join("Package.swift"), ".package(url: \"https://github.com/modelcontextprotocol/swift-sdk\") // MCP\n").unwrap();
+    fs::write(root.join("pubspec.yaml"), "dependencies:\n  google_generative_ai: ^0.4.0\n").unwrap();
+    fs::write(root.join("mix.exs"), "{:openai_ex, \"~> 0.8\"}\n").unwrap();
+
+    let detected = detect_workspace_sdks(root);
+    let langs: Vec<SdkLanguage> = detected.iter().map(|s| s.language).collect();
+    assert!(langs.contains(&SdkLanguage::Go));
+    assert!(langs.contains(&SdkLanguage::Java));
+    assert!(langs.contains(&SdkLanguage::CSharp));
+    assert!(langs.contains(&SdkLanguage::Ruby));
+    assert!(langs.contains(&SdkLanguage::Php));
+    assert!(langs.contains(&SdkLanguage::Swift));
+    assert!(langs.contains(&SdkLanguage::Dart));
+    assert!(langs.contains(&SdkLanguage::Elixir));
+}

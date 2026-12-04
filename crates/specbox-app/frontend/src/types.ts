@@ -40,7 +40,22 @@ export interface EnvDiscoveryReport {
   discovered_sandboxes: SandboxEnv[];
 }
 
-export type SdkLanguage = "type-script" | "python" | "rust" | "go" | "other";
+export type SdkLanguage =
+  | "type-script"
+  | "java-script"
+  | "python"
+  | "rust"
+  | "go"
+  | "java"
+  | "c-sharp"
+  | "cpp"
+  | "ruby"
+  | "php"
+  | "swift"
+  | "kotlin"
+  | "dart"
+  | "elixir"
+  | "other";
 
 export interface SdkEntry {
   id: string;

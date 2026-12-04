@@ -1,7 +1,27 @@
+import type { SdkLanguage } from "./types";
+
+export const LANGUAGE_OPTIONS: { id: SdkLanguage; label: string }[] = [
+  { id: "type-script", label: "TypeScript" },
+  { id: "java-script", label: "JavaScript" },
+  { id: "python", label: "Python" },
+  { id: "rust", label: "Rust" },
+  { id: "go", label: "Go" },
+  { id: "java", label: "Java" },
+  { id: "c-sharp", label: "C# / .NET" },
+  { id: "cpp", label: "C / C++" },
+  { id: "ruby", label: "Ruby" },
+  { id: "php", label: "PHP" },
+  { id: "swift", label: "Swift" },
+  { id: "kotlin", label: "Kotlin" },
+  { id: "dart", label: "Dart" },
+  { id: "elixir", label: "Elixir" },
+  { id: "other", label: "Other" },
+];
+
 export interface SdkPreset {
   id: string;
   name: string;
-  language: "type-script" | "python" | "rust" | "go" | "other";
+  language: SdkLanguage;
   package: string;
   envKey?: string;
   notes?: string;
@@ -410,6 +430,7 @@ export const TOOL_CATALOG: ToolPreset[] = [
   { tool: "fetch", mcp: "fetch", category: "Web", description: "Fetch a URL and extract Markdown content", risk: "safe" },
   { tool: "specbox_overview", mcp: "specbox", category: "SpecBox", description: "Inspect active profile, workspaces, and stack counts", risk: "safe" },
   { tool: "specbox_list_tools", mcp: "specbox", category: "SpecBox", description: "List all allowed MCP tools across servers", risk: "safe" },
+  { tool: "specbox_list_languages", mcp: "specbox", category: "SpecBox", description: "List supported programming languages, runtimes, and SDKs", risk: "safe" },
 ];
 
 export const SDK_CATALOG: SdkPreset[] = [
@@ -417,23 +438,47 @@ export const SDK_CATALOG: SdkPreset[] = [
   { id: "mcp-py", name: "MCP Python SDK", language: "python", package: "mcp", notes: "Official Python MCP & FastMCP SDK" },
   { id: "rmcp", name: "Rust MCP SDK", language: "rust", package: "rmcp", notes: "Official Rust async MCP SDK" },
   { id: "mcp-go", name: "Go MCP SDK", language: "go", package: "github.com/mark3labs/mcp-go", notes: "Popular Go MCP server/client SDK" },
+  { id: "mcp-java", name: "MCP Java SDK", language: "java", package: "io.modelcontextprotocol.sdk:mcp", notes: "Official Java MCP client & server SDK" },
+  { id: "mcp-csharp", name: "MCP C# / .NET SDK", language: "c-sharp", package: "ModelContextProtocol", notes: "Official .NET MCP NuGet package" },
+  { id: "mcp-swift", name: "MCP Swift SDK", language: "swift", package: "modelcontextprotocol/swift-sdk", notes: "Official Swift MCP SDK" },
+  { id: "mcp-ruby", name: "MCP Ruby SDK", language: "ruby", package: "mcp", notes: "Official Ruby MCP gem" },
+  { id: "mcp-php", name: "MCP PHP SDK", language: "php", package: "php-mcp/server", notes: "PHP MCP server & client SDK" },
   { id: "openai-ts", name: "OpenAI JS/TS SDK", language: "type-script", package: "openai", envKey: "OPENAI_API_KEY" },
   { id: "openai-py", name: "OpenAI Python SDK", language: "python", package: "openai", envKey: "OPENAI_API_KEY" },
+  { id: "openai-go", name: "OpenAI Go SDK", language: "go", package: "github.com/sashabaranov/go-openai", envKey: "OPENAI_API_KEY" },
+  { id: "openai-java", name: "OpenAI Java SDK", language: "java", package: "com.openai:openai-java", envKey: "OPENAI_API_KEY" },
+  { id: "openai-dotnet", name: "OpenAI .NET SDK", language: "c-sharp", package: "OpenAI", envKey: "OPENAI_API_KEY" },
+  { id: "openai-rb", name: "OpenAI Ruby SDK", language: "ruby", package: "ruby-openai", envKey: "OPENAI_API_KEY" },
+  { id: "openai-php", name: "OpenAI PHP SDK", language: "php", package: "openai-php/client", envKey: "OPENAI_API_KEY" },
   { id: "anthropic-ts", name: "Anthropic TS SDK", language: "type-script", package: "@anthropic-ai/sdk", envKey: "ANTHROPIC_API_KEY" },
   { id: "anthropic-py", name: "Anthropic Python SDK", language: "python", package: "anthropic", envKey: "ANTHROPIC_API_KEY" },
+  { id: "anthropic-go", name: "Anthropic Go SDK", language: "go", package: "github.com/anthropics/anthropic-sdk-go", envKey: "ANTHROPIC_API_KEY" },
+  { id: "anthropic-swift", name: "Anthropic Swift SDK", language: "swift", package: "SwiftAnthropic", envKey: "ANTHROPIC_API_KEY" },
   { id: "google-genai-ts", name: "Google GenAI TS SDK", language: "type-script", package: "@google/genai", envKey: "GEMINI_API_KEY" },
   { id: "google-genai-py", name: "Google GenAI Python SDK", language: "python", package: "google-genai", envKey: "GEMINI_API_KEY" },
+  { id: "google-genai-go", name: "Google GenAI Go SDK", language: "go", package: "google.golang.org/genai", envKey: "GEMINI_API_KEY" },
+  { id: "google-genai-dart", name: "Google GenAI Dart SDK", language: "dart", package: "google_generative_ai", envKey: "GEMINI_API_KEY" },
   { id: "vercel-ai", name: "Vercel AI SDK", language: "type-script", package: "ai", notes: "Unified TypeScript streaming & tool-calling SDK" },
   { id: "langchain-py", name: "LangChain Python", language: "python", package: "langchain" },
   { id: "langgraph-py", name: "LangGraph Python", language: "python", package: "langgraph" },
   { id: "llamaindex-py", name: "LlamaIndex Python", language: "python", package: "llama-index" },
+  { id: "spring-ai", name: "Spring AI", language: "java", package: "org.springframework.ai:spring-ai-core", notes: "Spring Boot AI & MCP integration" },
+  { id: "langchain4j", name: "LangChain4j", language: "java", package: "dev.langchain4j:langchain4j", notes: "Java/Kotlin LLM & tool orchestration" },
+  { id: "koog-kt", name: "Koog Kotlin Agent SDK", language: "kotlin", package: "ai.koog:koog-agents", notes: "Kotlin-first AI agent framework" },
+  { id: "semantic-kernel", name: "Microsoft Semantic Kernel", language: "c-sharp", package: "Microsoft.SemanticKernel", notes: ".NET AI orchestration & plugins SDK" },
+  { id: "rig-rust", name: "Rig Rust AI SDK", language: "rust", package: "rig-core", notes: "Modular Rust LLM & agent library" },
+  { id: "llama-cpp", name: "llama.cpp (C/C++)", language: "cpp", package: "llama.cpp", notes: "Local C/C++ LLM inference engine" },
+  { id: "langchain-ex", name: "Elixir LangChain", language: "elixir", package: "langchain", notes: "Elixir/OTP LLM tool-calling library" },
 ];
 
 export const ENV_CATALOG: EnvPreset[] = [
-  { id: "env-node-22", name: "Node.js 22 LTS", kind: "local", target: "node@22 + npm/pnpm", notes: "Frontend, TypeScript MCPs, and Vite builds" },
+  { id: "env-node-22", name: "Node.js 22 LTS", kind: "local", target: "node@22 + npm/pnpm", notes: "Frontend, TypeScript/JS MCPs, and Vite builds" },
   { id: "env-rust-stable", name: "Rust Stable", kind: "local", target: "rustc + cargo", notes: "Systems, CLI, and Tauri desktop builds" },
   { id: "env-python-uv", name: "Python 3.12 + uv", kind: "local", target: "python3.12 + uv/uvx", notes: "Fast Python virtualenvs and uvx MCP servers" },
   { id: "env-go", name: "Go Toolchain", kind: "local", target: "go@1.23", notes: "Go services and CLI tooling" },
+  { id: "env-java-21", name: "Java 21 LTS + Maven/Gradle", kind: "local", target: "java@21 + mvn/gradle", notes: "JVM, Spring AI, and Kotlin builds" },
+  { id: "env-dotnet-9", name: ".NET 9 SDK", kind: "local", target: "dotnet@9", notes: "C#, F#, and Semantic Kernel apps" },
+  { id: "env-cpp-clang", name: "C/C++ Clang + CMake", kind: "local", target: "clang + cmake", notes: "Native C/C++ builds and llama.cpp" },
   { id: "env-bun", name: "Bun Runtime", kind: "local", target: "bun@latest", notes: "Fast JS/TS runtime and package manager" },
   { id: "env-postgres-local", name: "Local Postgres 16", kind: "local", target: "postgres:16 (localhost:5432)", notes: "Local relational database for dev & MCP" },
 ];
@@ -442,6 +487,9 @@ export const SANDBOX_CATALOG: EnvPreset[] = [
   { id: "sb-docker-node22", name: "Node 22 Alpine Sandbox", kind: "docker", target: "node:22-alpine", notes: "Lightweight isolated Node.js container" },
   { id: "sb-docker-rust", name: "Rust Slim Sandbox", kind: "docker", target: "rust:1-slim", notes: "Isolated Cargo build & test container" },
   { id: "sb-docker-python", name: "Python 3.12 Sandbox", kind: "docker", target: "python:3.12-slim", notes: "Isolated Python AI/agent sandbox" },
+  { id: "sb-docker-go", name: "Go 1.23 Alpine Sandbox", kind: "docker", target: "golang:1.23-alpine", notes: "Isolated Go build & test container" },
+  { id: "sb-docker-java", name: "Java 21 Temurin Sandbox", kind: "docker", target: "eclipse-temurin:21-jdk", notes: "Isolated JVM / Maven / Gradle container" },
+  { id: "sb-docker-dotnet", name: ".NET 9 SDK Sandbox", kind: "docker", target: "mcr.microsoft.com/dotnet/sdk:9.0", notes: "Isolated C# / .NET build container" },
   { id: "sb-docker-ubuntu", name: "Ubuntu 24.04 Sandbox", kind: "docker", target: "ubuntu:24.04", notes: "Clean Linux container for shell/agent testing" },
   { id: "sb-wsl-ubuntu", name: "WSL2 Ubuntu 24.04", kind: "wsl", target: "Ubuntu-24.04", notes: "Linux subsystem environment on Windows" },
   { id: "sb-worktree", name: "Git Worktree Sandbox", kind: "worktree", target: "git worktree", path: ".worktrees/sandbox", notes: "Isolated branch checkout without duplicating .git" },
