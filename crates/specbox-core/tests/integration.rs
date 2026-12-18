@@ -416,3 +416,66 @@ fn test_polyglot_sdk_detection_and_language_parsing() {
     assert!(langs.contains(&SdkLanguage::Dart));
     assert!(langs.contains(&SdkLanguage::Elixir));
 }
+
+#[test]
+fn test_guardrails_budget_audit_and_team_manifest() {
+    use specbox_core::{
+        analyze_context_budget, append_audit_log, evaluate_tool_policy, export_team_manifest,
+        import_team_manifest, load_audit_log, make_audit_entry, redact_sensitive_output,
+        save_guardrails, GuardrailsConfig, McpServer, ToolPolicyAction, ToolPolicyRule,
+    };
+
+    let tmp = TempDir::new().unwrap();
+    let store1 = Store::init(tmp.path().join("s1")).unwrap();
+    let store2 = Store::init(tmp.path().join("s2")).unwrap();
+    let repo_dir = tmp.path().join("repo");
+    fs::create_dir_all(&repo_dir).unwrap();
+
+    // Guardrails policy + blocked args
+    let gr = GuardrailsConfig {
+        default_action: ToolPolicyAction::Allow,
+        redact_secrets: true,
+        blocked_arg_patterns: vec!["../".into()],
+        rules: vec![ToolPolicyRule {
+            pattern: "filesystem:delete_*".into(),
+            action: ToolPolicyAction::Deny,
+            reason: Some("No deletes".into()),
+        }],
+    };
+    save_guardrails(&store1, &gr).unwrap();
+    let d1 = evaluate_tool_policy(&store1, "filesystem", "delete_file", &serde_json::json!({})).unwrap();
+    assert_eq!(d1.action, ToolPolicyAction::Deny);
+    let d2 = evaluate_tool_policy(&store1, "filesystem", "read_file", &serde_json::json!({"path": "../secret"})).unwrap();
+    assert_eq!(d2.action, ToolPolicyAction::Deny);
+    let d3 = evaluate_tool_policy(&store1, "filesystem", "read_file", &serde_json::json!({"path": "src/main.rs"})).unwrap();
+    assert_eq!(d3.action, ToolPolicyAction::Allow);
+
+    // Output redaction + audit log
+    let redacted = redact_sensitive_output(&store1, "token is sk-proj-1234567890abcdef");
+    assert!(redacted.contains("[REDACTED_TOKEN]"));
+    append_audit_log(&store1, &make_audit_entry("proxy", "fs", "read_file", "ok", 12, "read")).unwrap();
+    assert_eq!(load_audit_log(&store1, 10).unwrap().len(), 1);
+
+    // Budget analyzer
+    store1.upsert_rule("concise", "Always keep diffs minimal.").unwrap();
+    let budget = analyze_context_budget(&store1, None).unwrap();
+    assert!(budget.rules_tokens > 0);
+    assert!(budget.total_tokens >= budget.rules_tokens);
+
+    // Team manifest (.specbox.toml) roundtrip
+    store1.upsert_mcp("demo", McpServer {
+        enabled: true,
+        description: Some("Demo".into()),
+        command: Some("npx".into()),
+        args: vec!["-y".into(), "demo-mcp".into()],
+        env: BTreeMap::from([("API_KEY".into(), "secret-val".into())]),
+        url: None,
+        headers: BTreeMap::new(),
+        targets: None,
+    }).unwrap();
+    let manifest_path = export_team_manifest(&store1, &repo_dir).unwrap();
+    assert!(manifest_path.exists());
+    let imported = import_team_manifest(&store2, &repo_dir).unwrap();
+    assert!(imported >= 2);
+    assert!(store2.load_mcps().unwrap().servers.contains_key("demo"));
+}

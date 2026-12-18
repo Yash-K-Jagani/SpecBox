@@ -8,12 +8,14 @@ use std::fs;
 use std::path::PathBuf;
 
 use specbox_core::{
-    backup_init, backup_pull, backup_push, build_full_context, check_drift, detect_environments,
-    detect_workspace_sdks, doctor, export_bundle, import_bundle, import_from_targets,
-    install_skill_from_git, list_secret_keys, list_snapshots, load_environments, load_sdks,
-    probe_all_mcps, remove_sandbox, remove_sdk, remove_secret, rollback_snapshot, security_audit,
-    serve_mcp_stdio, set_secret, sync_all, upsert_sandbox, upsert_sdk, EnvKind, McpServer,
-    MemoryScope, PortableBundle, Profile, SandboxEnv, SdkEntry, SdkLanguage, Store, TargetId,
+    analyze_context_budget, backup_init, backup_pull, backup_push, build_full_context,
+    call_mcp_tool, check_drift, detect_environments, detect_workspace_sdks, doctor, export_bundle,
+    export_team_manifest, import_bundle, import_from_targets, import_team_manifest,
+    install_skill_from_git, list_secret_keys, list_snapshots, load_audit_log, load_environments,
+    load_sdks, probe_all_mcps, remove_sandbox, remove_sdk, remove_secret, rollback_snapshot,
+    run_sandbox_action, search_remote_registry, security_audit, serve_mcp_proxy, serve_mcp_stdio,
+    set_secret, sync_all, upsert_sandbox, upsert_sdk, EnvKind, McpServer, MemoryScope,
+    PortableBundle, Profile, SandboxEnv, SdkEntry, SdkLanguage, Store, TargetId,
 };
 
 #[derive(Parser)]
@@ -140,6 +142,48 @@ enum Commands {
     Export { file: PathBuf },
     /// Import a portable JSON bundle into ~/.specbox
     ImportBundle { file: PathBuf },
+    /// Run SpecBox as a unified MCP gateway/proxy aggregating enabled MCPs with guardrails & audit logging
+    Proxy {
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
+    /// Execute a live MCP tool call (`tools/call`) with guardrails and audit logging
+    Call {
+        mcp: String,
+        tool: String,
+        #[arg(long, default_value = "{}")]
+        args: String,
+    },
+    /// Analyze context-window token usage across MCP tools, skills, rules, and memory
+    Budget {
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
+    /// Show recent MCP tool-call audit log entries
+    AuditLog {
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+    },
+    /// Run a live lifecycle action (`status`, `start`, `stop`, `exec`, `remove`) on a sandbox
+    Sandbox {
+        action: String,
+        id: String,
+        #[arg(long)]
+        cmd: Option<String>,
+    },
+    /// Search live remote registries (`npm`, `crates`, `github`) for MCP servers
+    Registry {
+        query: String,
+        #[arg(long, default_value = "npm")]
+        kind: String,
+    },
+    /// Export or import a team `.specbox.toml` manifest in a project directory
+    Team {
+        /// `export` or `import`
+        action: String,
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1122,6 +1166,78 @@ fn main() -> Result<()> {
             let bundle: PortableBundle = serde_json::from_str(&raw)?;
             let count = import_bundle(&store, bundle)?;
             println!("{} Imported {} item(s) from {}", "✓".green(), count, file.display());
+        }
+        Commands::Proxy { project } => {
+            let store = resolve_store(cli.root, false)?;
+            let home = home_dir()?;
+            let proj = project.or_else(|| std::env::current_dir().ok());
+            serve_mcp_proxy(&store, &home, proj.as_deref())?;
+        }
+        Commands::Call { mcp, tool, args } => {
+            let store = resolve_store(cli.root, false)?;
+            let parsed: serde_json::Value = serde_json::from_str(&args)?;
+            let res = call_mcp_tool(&store, &mcp, &tool, parsed, "cli")?;
+            println!(
+                "{} {}:{} ({}ms, policy={})\n{}",
+                if res.ok { "✓".green() } else { "✗".red() },
+                res.mcp,
+                res.tool,
+                res.duration_ms,
+                res.policy_status,
+                res.raw_text
+            );
+        }
+        Commands::Budget { project } => {
+            let store = resolve_store(cli.root, false)?;
+            let proj = project.or_else(|| std::env::current_dir().ok());
+            let rep = analyze_context_budget(&store, proj.as_deref())?;
+            println!(
+                "Context Budget: ~{} tokens (MCP tools: {}, Skills: {}, Rules: {}, Memory: {})",
+                rep.total_tokens,
+                rep.mcp_tools_tokens,
+                rep.skills_tokens,
+                rep.rules_tokens,
+                rep.memory_tokens
+            );
+            for item in rep.items.iter().take(12) {
+                println!("  [{}] {} — ~{} tokens ({})", item.category, item.name, item.tokens, item.note);
+            }
+            for rec in rep.recommendations {
+                println!("  ! {}", rec);
+            }
+        }
+        Commands::AuditLog { limit } => {
+            let store = resolve_store(cli.root, false)?;
+            let entries = load_audit_log(&store, limit)?;
+            for e in entries {
+                println!("{} [{}] {}:{} ({}, {}ms) {}", e.timestamp, e.source, e.mcp, e.tool, e.status, e.duration_ms, e.detail);
+            }
+        }
+        Commands::Sandbox { action, id, cmd } => {
+            let store = resolve_store(cli.root, false)?;
+            let res = run_sandbox_action(&store, &id, &action, cmd.as_deref())?;
+            println!("{} [{}]\n{}", if res.ok { "✓".green() } else { "✗".red() }, res.action, res.output);
+        }
+        Commands::Registry { query, kind } => {
+            let items = search_remote_registry(&query, &kind)?;
+            for item in items {
+                println!("  {} ({}) — {} [{}]", item.name.bold(), item.source, item.description, item.package);
+            }
+        }
+        Commands::Team { action, project } => {
+            let store = resolve_store(cli.root, false)?;
+            let proj = project.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            match action.as_str() {
+                "export" => {
+                    let p = export_team_manifest(&store, &proj)?;
+                    println!("{} Exported team manifest to {}", "✓".green(), p.display());
+                }
+                "import" => {
+                    let n = import_team_manifest(&store, &proj)?;
+                    println!("{} Imported {} item(s) from .specbox.toml", "✓".green(), n);
+                }
+                _ => anyhow::bail!("Unknown team action '{action}'. Use 'export' or 'import'."),
+            }
         }
     }
 

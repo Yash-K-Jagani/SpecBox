@@ -12,14 +12,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use specbox_core::{
-    backup_init, backup_pull, backup_push, backup_status, check_drift, detect_environments,
-    detect_workspace_sdks, doctor, export_bundle, import_bundle, import_from_targets,
-    inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, load_environments,
-    load_sdks, load_tools_cache, preview_sync_diffs, probe_mcp, remove_sandbox, remove_sdk,
-    remove_secret, rollback_snapshot, save_tools_cache_entry, security_audit, set_secret,
-    sync_all, upsert_sandbox, upsert_sdk, CustomTarget, DriftItem, EnvKind, McpConfigFormat,
-    McpServer, MemoryScope, PortableBundle, Profile, SandboxEnv, SdkEntry, SdkLanguage,
-    SecurityFinding, Store, TargetId,
+    analyze_context_budget, backup_init, backup_pull, backup_push, backup_status, call_mcp_tool,
+    check_drift, detect_environments, detect_workspace_sdks, doctor, export_bundle,
+    export_team_manifest, import_bundle, import_from_targets, import_team_manifest,
+    inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, load_audit_log,
+    load_environments, load_guardrails, load_sdks, load_tools_cache, preview_sync_diffs, probe_mcp,
+    remove_sandbox, remove_sdk, remove_secret, rollback_snapshot, run_sandbox_action,
+    save_guardrails, save_tools_cache_entry, search_remote_registry, security_audit, set_secret,
+    sync_all, upsert_sandbox, upsert_sdk, AuditEntry, ContextBudgetReport, CustomTarget, DriftItem,
+    EnvKind, GuardrailsConfig, McpConfigFormat, McpServer, MemoryScope, PortableBundle, Profile,
+    RemoteRegistryItem, SandboxActionResult, SandboxEnv, SdkEntry, SdkLanguage, SecurityFinding,
+    Store, TargetId, ToolCallResult,
 };
 
 static FRONTEND_DIST: Dir = include_dir!("$CARGO_MANIFEST_DIR/../specbox-app/frontend/dist");
@@ -126,6 +129,15 @@ pub async fn run_server(root: Option<PathBuf>, port: u16) -> anyhow::Result<()> 
         .route("/api/export_bundle", post(api_export_bundle_route))
         .route("/api/import_bundle", post(api_import_bundle_route))
         .route("/api/get_drift", post(api_get_drift))
+        .route("/api/call_mcp_tool", post(api_call_mcp_tool))
+        .route("/api/get_guardrails", post(api_get_guardrails))
+        .route("/api/save_guardrails", post(api_save_guardrails))
+        .route("/api/get_audit_log", post(api_get_audit_log))
+        .route("/api/get_context_budget", post(api_get_context_budget))
+        .route("/api/sandbox_action", post(api_sandbox_action))
+        .route("/api/search_remote_registry", post(api_search_remote_registry))
+        .route("/api/export_team_manifest", post(api_export_team_manifest))
+        .route("/api/import_team_manifest", post(api_import_team_manifest))
         .route("/", get(serve_index))
         .route("/{*path}", get(serve_static))
         .with_state(state);
@@ -732,4 +744,65 @@ async fn api_import_bundle_route(State(s): State<Arc<AppState>>, Json(r): Json<I
 
 async fn api_get_drift(State(s): State<Arc<AppState>>) -> Result<Json<Vec<DriftItem>>, (StatusCode, String)> {
     Ok(Json(check_drift(&s.open_store()?).map_err(err500)?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CallToolReq {
+    mcp: String,
+    tool: String,
+    arguments: serde_json::Value,
+}
+async fn api_call_mcp_tool(State(s): State<Arc<AppState>>, Json(r): Json<CallToolReq>) -> Result<Json<ToolCallResult>, (StatusCode, String)> {
+    Ok(Json(call_mcp_tool(&s.open_store()?, &r.mcp, &r.tool, r.arguments, "playground").map_err(err500)?))
+}
+
+async fn api_get_guardrails(State(s): State<Arc<AppState>>) -> Result<Json<GuardrailsConfig>, (StatusCode, String)> {
+    Ok(Json(load_guardrails(&s.open_store()?).map_err(err500)?))
+}
+
+#[derive(Deserialize)]
+struct SaveGuardrailsReq { config: GuardrailsConfig }
+async fn api_save_guardrails(State(s): State<Arc<AppState>>, Json(r): Json<SaveGuardrailsReq>) -> Result<Json<()>, (StatusCode, String)> {
+    save_guardrails(&s.open_store()?, &r.config).map_err(err500)?;
+    Ok(Json(()))
+}
+
+#[derive(Deserialize, Default)]
+struct AuditReq { limit: Option<usize> }
+async fn api_get_audit_log(State(s): State<Arc<AppState>>, Json(r): Json<AuditReq>) -> Result<Json<Vec<AuditEntry>>, (StatusCode, String)> {
+    Ok(Json(load_audit_log(&s.open_store()?, r.limit.unwrap_or(50)).map_err(err500)?))
+}
+
+async fn api_get_context_budget(State(s): State<Arc<AppState>>, Json(r): Json<WorkspaceReq>) -> Result<Json<ContextBudgetReport>, (StatusCode, String)> {
+    let proj = r.workspace.as_deref().map(PathBuf::from);
+    Ok(Json(analyze_context_budget(&s.open_store()?, proj.as_deref()).map_err(err500)?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SandboxActionReq {
+    id: String,
+    action: String,
+    command: Option<String>,
+}
+async fn api_sandbox_action(State(s): State<Arc<AppState>>, Json(r): Json<SandboxActionReq>) -> Result<Json<SandboxActionResult>, (StatusCode, String)> {
+    Ok(Json(run_sandbox_action(&s.open_store()?, &r.id, &r.action, r.command.as_deref()).map_err(err500)?))
+}
+
+#[derive(Deserialize)]
+struct RegistrySearchReq { query: String, kind: String }
+async fn api_search_remote_registry(Json(r): Json<RegistrySearchReq>) -> Result<Json<Vec<RemoteRegistryItem>>, (StatusCode, String)> {
+    Ok(Json(search_remote_registry(&r.query, &r.kind).map_err(err500)?))
+}
+
+async fn api_export_team_manifest(State(s): State<Arc<AppState>>, Json(r): Json<WorkspaceReq>) -> Result<Json<String>, (StatusCode, String)> {
+    let dir = r.workspace.map(PathBuf::from).ok_or((StatusCode::BAD_REQUEST, "Select a workspace first".to_string()))?;
+    let p = export_team_manifest(&s.open_store()?, &dir).map_err(err500)?;
+    Ok(Json(p.display().to_string()))
+}
+
+async fn api_import_team_manifest(State(s): State<Arc<AppState>>, Json(r): Json<WorkspaceReq>) -> Result<Json<usize>, (StatusCode, String)> {
+    let dir = r.workspace.map(PathBuf::from).ok_or((StatusCode::BAD_REQUEST, "Select a workspace first".to_string()))?;
+    Ok(Json(import_team_manifest(&s.open_store()?, &dir).map_err(err500)?))
 }

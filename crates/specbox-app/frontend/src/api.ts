@@ -1,16 +1,21 @@
 import type {
   AgentStatus,
+  AuditEntry,
   BackupStatus,
+  ContextBudgetReport,
   DoctorDto,
   DriftItem,
   EnvDiscoveryReport,
   EnvKind,
   FileDiff,
+  GuardrailsConfig,
   McpServer,
   MemoryEntry,
   ProbeResult,
   Profile,
+  RemoteRegistryItem,
   RuleEntry,
+  SandboxActionResult,
   SandboxEnv,
   SdkEntry,
   SdkLanguage,
@@ -20,6 +25,7 @@ import type {
   StatusDto,
   SyncReportDto,
   TargetId,
+  ToolCallResult,
 } from "./types";
 
 declare global {
@@ -246,4 +252,22 @@ export const api = {
     invoke<number>("api_import_bundle", { jsonStr }),
   getDrift: () =>
     invoke<DriftItem[]>("get_drift"),
+  callMcpTool: (mcp: string, tool: string, argumentsObj: unknown) =>
+    invoke<ToolCallResult>("call_mcp_tool", { mcp, tool, arguments: argumentsObj }),
+  getGuardrails: () =>
+    invoke<GuardrailsConfig>("get_guardrails"),
+  saveGuardrails: (config: GuardrailsConfig) =>
+    invoke<void>("save_guardrails", { config }),
+  getAuditLog: (limit = 50) =>
+    invoke<AuditEntry[]>("get_audit_log", { limit }),
+  getContextBudget: (workspace: string | null = null) =>
+    invoke<ContextBudgetReport>("get_context_budget", { workspace }),
+  sandboxAction: (id: string, action: string, command: string | null = null) =>
+    invoke<SandboxActionResult>("sandbox_action", { id, action, command }),
+  searchRemoteRegistry: (query: string, kind: string) =>
+    invoke<RemoteRegistryItem[]>("search_remote_registry", { query, kind }),
+  exportTeamManifest: (workspace: string | null = null) =>
+    invoke<string>("export_team_manifest", { workspace }),
+  importTeamManifest: (workspace: string | null = null) =>
+    invoke<number>("import_team_manifest", { workspace }),
 };

@@ -16,6 +16,8 @@ use crate::store::Store;
 pub struct McpToolInfo {
     pub name: String,
     pub description: Option<String>,
+    #[serde(default)]
+    pub input_schema: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -152,6 +154,7 @@ pub fn probe_mcp(name: &str, raw_server: &McpServer) -> ProbeResult {
                                     .get("description")
                                     .and_then(|v| v.as_str())
                                     .map(str::to_string),
+                                input_schema: t.get("inputSchema").cloned(),
                             });
                         }
                     }
@@ -268,6 +271,7 @@ fn probe_http(name: &str, url: &str, start: Instant) -> ProbeResult {
                                                 .get("description")
                                                 .and_then(|v| v.as_str())
                                                 .map(str::to_string),
+                                            input_schema: t.get("inputSchema").cloned(),
                                         });
                                     }
                                 }

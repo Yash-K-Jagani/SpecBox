@@ -219,6 +219,130 @@ pub fn detect_environments() -> EnvDiscoveryReport {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct SandboxActionResult {
+    pub ok: bool,
+    pub action: String,
+    pub output: String,
+}
+
+fn run_cmd_capture(bin: &str, args: &[&str], cwd: Option<&str>) -> SandboxActionResult {
+    let mut cmd = Command::new(bin);
+    cmd.args(args);
+    if let Some(dir) = cwd.filter(|d| !d.trim().is_empty()) {
+        cmd.current_dir(dir);
+    }
+    match cmd.output() {
+        Ok(o) => {
+            let stdout = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            let stderr = String::from_utf8_lossy(&o.stderr).trim().to_string();
+            let combined = match (stdout.is_empty(), stderr.is_empty()) {
+                (false, false) => format!("{stdout}\n{stderr}"),
+                (false, true) => stdout,
+                (true, false) => stderr,
+                (true, true) => if o.status.success() { "ok".into() } else { "failed".into() },
+            };
+            SandboxActionResult {
+                ok: o.status.success(),
+                action: format!("{bin} {}", args.join(" ")),
+                output: combined,
+            }
+        }
+        Err(e) => SandboxActionResult {
+            ok: false,
+            action: format!("{bin} {}", args.join(" ")),
+            output: format!("Failed to execute `{bin}`: {e}"),
+        },
+    }
+}
+
+/// Executes a live lifecycle action (`status`, `start`, `stop`, `remove`, `exec`)
+/// on a configured SpecBox sandbox (Docker, Git Worktree, WSL, or Local).
+pub fn run_sandbox_action(
+    store: &Store,
+    id: &str,
+    action: &str,
+    command_arg: Option<&str>,
+) -> Result<SandboxActionResult> {
+    let envs = load_environments(store)?;
+    let sb = envs
+        .sandboxes
+        .into_iter()
+        .find(|s| s.id == id)
+        .ok_or_else(|| SpecBoxError::NotFound(format!("sandbox '{id}'")))?;
+
+    let container_name = format!("specbox-{}", sb.id.replace(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_', "-"));
+    let target = sb.target.as_deref().unwrap_or("ubuntu:24.04");
+    let path = sb.path.as_deref();
+
+    let res = match (sb.kind, action) {
+        (EnvKind::Docker | EnvKind::Devcontainer, "status") => {
+            run_cmd_capture("docker", &["ps", "-a", "--filter", &format!("name={container_name}"), "--format", "{{.Names}}: {{.Status}}"], None)
+        }
+        (EnvKind::Docker | EnvKind::Devcontainer, "start") => {
+            let start_existing = run_cmd_capture("docker", &["start", &container_name], None);
+            if start_existing.ok {
+                start_existing
+            } else {
+                let mut args = vec!["run", "-dit", "--name", &container_name];
+                let mount_arg;
+                if let Some(p) = path.filter(|p| !p.trim().is_empty()) {
+                    mount_arg = format!("{p}:/workspace");
+                    args.push("-v");
+                    args.push(&mount_arg);
+                    args.push("-w");
+                    args.push("/workspace");
+                }
+                args.push(target);
+                run_cmd_capture("docker", &args, None)
+            }
+        }
+        (EnvKind::Docker | EnvKind::Devcontainer, "stop") => {
+            run_cmd_capture("docker", &["stop", &container_name], None)
+        }
+        (EnvKind::Docker | EnvKind::Devcontainer, "remove") => {
+            run_cmd_capture("docker", &["rm", "-f", &container_name], None)
+        }
+        (EnvKind::Docker | EnvKind::Devcontainer, "exec") => {
+            let c = command_arg.unwrap_or("uname -a");
+            run_cmd_capture("docker", &["exec", &container_name, "sh", "-c", c], None)
+        }
+        (EnvKind::Worktree, "status") => {
+            run_cmd_capture("git", &["worktree", "list"], path)
+        }
+        (EnvKind::Worktree, "start") => {
+            let wt_path = path.unwrap_or(".worktrees/sandbox");
+            run_cmd_capture("git", &["worktree", "add", wt_path], None)
+        }
+        (EnvKind::Worktree, "remove") => {
+            let wt_path = path.unwrap_or(".worktrees/sandbox");
+            run_cmd_capture("git", &["worktree", "remove", wt_path, "--force"], None)
+        }
+        (EnvKind::Wsl, "status") => {
+            run_cmd_capture("wsl", &["-l", "-v"], None)
+        }
+        (EnvKind::Wsl, "exec" | "start") => {
+            let c = command_arg.unwrap_or("uname -a");
+            run_cmd_capture("wsl", &["-d", target, "--", "sh", "-c", c], None)
+        }
+        (_, "exec") => {
+            let c = command_arg.unwrap_or("echo SpecBox sandbox ready");
+            if cfg!(windows) {
+                run_cmd_capture("cmd", &["/C", c], path)
+            } else {
+                run_cmd_capture("sh", &["-c", c], path)
+            }
+        }
+        _ => SandboxActionResult {
+            ok: false,
+            action: action.to_string(),
+            output: format!("Unsupported action '{action}' for sandbox kind '{:?}'", sb.kind),
+        },
+    };
+
+    Ok(res)
+}
+
 #[cfg(target_os = "windows")]
 fn decode_wsl_output(bytes: &[u8]) -> String {
     if bytes.len() >= 2 && bytes[1] == 0 {

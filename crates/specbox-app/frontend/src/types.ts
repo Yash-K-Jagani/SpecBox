@@ -200,3 +200,75 @@ export interface SyncReportDto {
     instructions_changed: boolean;
   }[];
 }
+
+export interface ToolCallResult {
+  ok: boolean;
+  mcp: string;
+  tool: string;
+  duration_ms: number;
+  content: unknown;
+  raw_text: string;
+  stderr: string;
+  policy_status: string;
+}
+
+export type ToolPolicyAction = "allow" | "confirm" | "deny";
+
+export interface ToolPolicyRule {
+  pattern: string;
+  action: ToolPolicyAction;
+  reason?: string | null;
+}
+
+export interface GuardrailsConfig {
+  default_action: ToolPolicyAction;
+  redact_secrets: boolean;
+  blocked_arg_patterns: string[];
+  rules: ToolPolicyRule[];
+}
+
+export interface AuditEntry {
+  timestamp: string;
+  source: string;
+  mcp: string;
+  tool: string;
+  status: string;
+  duration_ms: number;
+  detail: string;
+}
+
+export interface BudgetItem {
+  category: string;
+  name: string;
+  tokens: number;
+  chars: number;
+  note: string;
+}
+
+export interface ContextBudgetReport {
+  total_tokens: number;
+  mcp_tools_tokens: number;
+  skills_tokens: number;
+  rules_tokens: number;
+  memory_tokens: number;
+  items: BudgetItem[];
+  recommendations: string[];
+}
+
+export interface SandboxActionResult {
+  ok: boolean;
+  action: string;
+  output: string;
+}
+
+export interface RemoteRegistryItem {
+  id: string;
+  name: string;
+  kind: string;
+  description: string;
+  package: string;
+  command: string;
+  args: string[];
+  url?: string | null;
+  source: string;
+}

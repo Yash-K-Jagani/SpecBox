@@ -48,17 +48,22 @@ import { MarkdownPreview } from "./components/MarkdownPreview";
 import { McpEditorDrawer } from "./components/McpEditorDrawer";
 import type {
   AgentStatus,
+  AuditEntry,
   BackupStatus,
+  ContextBudgetReport,
   DoctorDto,
   DriftItem,
   EnvDiscoveryReport,
   EnvKind,
   FileDiff,
+  GuardrailsConfig,
   McpServer,
   MemoryEntry,
   ProbeResult,
   Profile,
+  RemoteRegistryItem,
   RuleEntry,
+  SandboxActionResult,
   SandboxEnv,
   SdkEntry,
   SdkLanguage,
@@ -67,6 +72,8 @@ import type {
   SnapshotInfo,
   StatusDto,
   TargetId,
+  ToolCallResult,
+  ToolPolicyAction,
 } from "./types";
 
 type TabId =
@@ -184,6 +191,22 @@ export default function App() {
     "all" | "mcps" | "skills" | "rules" | "agents" | "tools" | "sdks" | "environments" | "sandboxes"
   >("all");
   const [catalogSearch, setCatalogSearch] = useState("");
+  const [pgMcp, setPgMcp] = useState("");
+  const [pgTool, setPgTool] = useState("");
+  const [pgArgs, setPgArgs] = useState("{}");
+  const [pgResult, setPgResult] = useState<ToolCallResult | null>(null);
+  const [pgRunning, setPgRunning] = useState(false);
+  const [guardrails, setGuardrails] = useState<GuardrailsConfig | null>(null);
+  const [newRulePat, setNewRulePat] = useState("");
+  const [newRuleAct, setNewRuleAct] = useState<ToolPolicyAction>("confirm");
+  const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
+  const [budget, setBudget] = useState<ContextBudgetReport | null>(null);
+  const [sbExecCmd, setSbExecCmd] = useState("uname -a");
+  const [sbActionOut, setSbActionOut] = useState<Record<string, SandboxActionResult>>({});
+  const [regQuery, setRegQuery] = useState("");
+  const [regKind, setRegKind] = useState<"npm" | "crates" | "github">("npm");
+  const [regResults, setRegResults] = useState<RemoteRegistryItem[]>([]);
+  const [regLoading, setRegLoading] = useState(false);
 
   // Forms
   const [mcpName, setMcpName] = useState("");
@@ -294,6 +317,9 @@ export default function App() {
       setSdks(sdkList);
       setDisabledTools(dt);
       setDrifts(dr);
+      api.getGuardrails().then(setGuardrails).catch(() => {});
+      api.getAuditLog(40).then(setAuditLogs).catch(() => {});
+      api.getContextBudget(activeWorkspace).then(setBudget).catch(() => {});
     } catch (e) {
       notify(String(e), "app", "error");
     }
@@ -825,6 +851,98 @@ export default function App() {
                       <Eye className="w-3.5 h-3.5" /> Open diff
                     </button>
                   </div>
+
+                  {budget && (
+                    <div className="t3-card rounded-xl p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-semibold text-zinc-200">
+                            Context-Window & Token Budget Analyzer
+                          </div>
+                          <div className="text-[11px] text-zinc-400">
+                            Active profile overhead: ~{budget.total_tokens.toLocaleString()} tokens
+                            (MCP tools {budget.mcp_tools_tokens} · Skills {budget.skills_tokens} · Rules {budget.rules_tokens} · Memory {budget.memory_tokens})
+                          </div>
+                        </div>
+                        <button
+                          onClick={async () => {
+                            await api.upsertMcp({
+                              name: "specbox-proxy",
+                              command: "specbox",
+                              args: ["proxy"],
+                              url: null,
+                              description: "Unified SpecBox MCP Gateway with guardrails, secret injection & audit log",
+                            });
+                            notify("Added 'specbox-proxy' MCP gateway. Run Sync to expose it to agents.", "proxy", "ok");
+                            refresh();
+                          }}
+                          className="px-2.5 py-1 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-[11px] font-semibold cursor-pointer"
+                        >
+                          + Enable Unified Proxy (`specbox proxy`)
+                        </button>
+                      </div>
+                      {budget.items.length > 0 && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                          {budget.items.slice(0, 6).map((b, i) => (
+                            <div key={i} className="px-3 py-2 rounded-lg bg-[#0b0b0d] border border-[#222227] flex items-center justify-between text-xs">
+                              <div className="min-w-0">
+                                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-zinc-400 mr-2">
+                                  {b.category}
+                                </span>
+                                <span className="font-semibold text-zinc-200">{b.name}</span>
+                              </div>
+                              <span className="font-mono text-[11px] text-amber-300 shrink-0">
+                                ~{b.tokens} tok
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {budget.recommendations.length > 0 && (
+                        <div className="text-[11px] text-zinc-400 space-y-0.5">
+                          {budget.recommendations.map((rec, i) => (
+                            <div key={i}>• {rec}</div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="t3-card rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-semibold text-zinc-200">
+                        Team Sync (.specbox.toml)
+                      </div>
+                      <div className="text-[11px] text-zinc-400">
+                        {activeWorkspace
+                          ? `Share sanitized MCPs, rules, SDKs & guardrails in ${activeWorkspace}/.specbox.toml`
+                          : "Select a workspace above to export or import .specbox.toml"}
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        disabled={!activeWorkspace}
+                        onClick={async () => {
+                          const path = await api.exportTeamManifest(activeWorkspace);
+                          notify(`Exported team manifest to ${path}`, "team", "ok");
+                        }}
+                        className="px-2.5 py-1 rounded-md bg-[#1c1c21] hover:bg-[#25252c] disabled:opacity-40 border border-[#2c2c34] text-xs text-zinc-200 cursor-pointer"
+                      >
+                        Export .specbox.toml
+                      </button>
+                      <button
+                        disabled={!activeWorkspace}
+                        onClick={async () => {
+                          const n = await api.importTeamManifest(activeWorkspace);
+                          notify(`Imported ${n} item(s) from .specbox.toml`, "team", "ok");
+                          refresh();
+                        }}
+                        className="px-2.5 py-1 rounded-md bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 text-xs font-semibold cursor-pointer"
+                      >
+                        Import .specbox.toml
+                      </button>
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -1126,7 +1244,17 @@ export default function App() {
                                   <td className="px-4 py-2.5 font-mono text-zinc-500">
                                     {t.targets}
                                   </td>
-                                  <td className="px-4 py-2.5 text-right">
+                                  <td className="px-4 py-2.5 text-right space-x-1.5">
+                                    <button
+                                      onClick={() => {
+                                        setPgMcp(t.mcpName);
+                                        setPgTool(t.toolName);
+                                        setPgArgs("{}");
+                                      }}
+                                      className="px-2 py-0.5 rounded text-[11px] border border-[#2c2c34] bg-[#1c1c21] text-zinc-200 hover:bg-[#25252c] cursor-pointer"
+                                    >
+                                      Test
+                                    </button>
                                     <button
                                       onClick={async () => {
                                         await api.setToolEnabled(t.mcpName, t.toolName, isDisabled);
@@ -1149,6 +1277,194 @@ export default function App() {
                       </div>
                     );
                   })()}
+
+                  <div className="t3-card rounded-xl p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="text-xs font-semibold text-zinc-200">
+                          Interactive MCP Tool Playground (tools/call)
+                        </div>
+                        <div className="text-[11px] text-zinc-400">
+                          Execute live JSON-RPC tools/call with keyring secret injection, guardrails & output redaction
+                        </div>
+                      </div>
+                      {pgResult && (
+                        <span className={`text-[11px] font-mono ${pgResult.ok ? "text-emerald-400" : "text-rose-400"}`}>
+                          {pgResult.ok ? "✓ OK" : "✗ Error"} · {pgResult.duration_ms}ms · {pgResult.policy_status}
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                      <select
+                        value={pgMcp}
+                        onChange={(e) => setPgMcp(e.target.value)}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs"
+                      >
+                        <option value="">Select MCP server...</option>
+                        {Object.keys(mcps).map((name) => (
+                          <option key={name} value={name}>{name}</option>
+                        ))}
+                      </select>
+                      <input
+                        value={pgTool}
+                        onChange={(e) => setPgTool(e.target.value)}
+                        placeholder="Tool name (e.g. list_directory)"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs font-mono"
+                      />
+                      <button
+                        disabled={pgRunning || !pgMcp || !pgTool.trim()}
+                        onClick={async () => {
+                          setPgRunning(true);
+                          try {
+                            const parsed = JSON.parse(pgArgs || "{}");
+                            const res = await api.callMcpTool(pgMcp, pgTool.trim(), parsed);
+                            setPgResult(res);
+                            api.getAuditLog(40).then(setAuditLogs).catch(() => {});
+                          } catch (e) {
+                            notify(`Tool call error: ${String(e)}`, "tools", "error");
+                          } finally {
+                            setPgRunning(false);
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 text-xs font-semibold cursor-pointer"
+                      >
+                        {pgRunning ? "Running..." : "Run tools/call"}
+                      </button>
+                    </div>
+                    <textarea
+                      value={pgArgs}
+                      onChange={(e) => setPgArgs(e.target.value)}
+                      rows={3}
+                      placeholder='{"path": "."}'
+                      className="w-full px-3 py-2 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs font-mono text-zinc-200"
+                    />
+                    {pgResult && (
+                      <pre className="p-3 rounded-lg bg-[#0b0b0d] border border-[#222227] text-[11px] font-mono text-zinc-300 overflow-x-auto max-h-56">
+                        {pgResult.raw_text}
+                        {pgResult.stderr ? `\n\n[stderr]\n${pgResult.stderr}` : ""}
+                      </pre>
+                    )}
+                  </div>
+
+                  {guardrails && (
+                    <div className="t3-card rounded-xl p-4 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div className="text-xs font-semibold text-zinc-200">
+                          Guardrails & Tool Approval Policies
+                        </div>
+                        <label className="flex items-center gap-1.5 text-xs text-zinc-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={guardrails.redact_secrets}
+                            onChange={async (e) => {
+                              const next = { ...guardrails, redact_secrets: e.target.checked };
+                              setGuardrails(next);
+                              await api.saveGuardrails(next);
+                            }}
+                          />
+                          Redact secrets in outputs
+                        </label>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          value={newRulePat}
+                          onChange={(e) => setNewRulePat(e.target.value)}
+                          placeholder="Pattern (e.g. filesystem:delete_* or postgres:*)"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs flex-1 min-w-48 font-mono"
+                        />
+                        <select
+                          value={newRuleAct}
+                          onChange={(e) => setNewRuleAct(e.target.value as ToolPolicyAction)}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs"
+                        >
+                          <option value="allow">Allow</option>
+                          <option value="confirm">Confirm</option>
+                          <option value="deny">Deny</option>
+                        </select>
+                        <button
+                          onClick={async () => {
+                            if (!newRulePat.trim()) return;
+                            const next: GuardrailsConfig = {
+                              ...guardrails,
+                              rules: [
+                                ...guardrails.rules,
+                                { pattern: newRulePat.trim(), action: newRuleAct, reason: null },
+                              ],
+                            };
+                            setGuardrails(next);
+                            await api.saveGuardrails(next);
+                            setNewRulePat("");
+                            notify("Saved guardrail policy rule", "guardrails", "ok");
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[#1c1c21] border border-[#2a2a32] text-xs cursor-pointer"
+                        >
+                          + Add Rule
+                        </button>
+                      </div>
+                      {guardrails.rules.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {guardrails.rules.map((r, i) => (
+                            <span
+                              key={i}
+                              className="px-2 py-0.5 rounded bg-[#0b0b0d] border border-[#25252b] text-[11px] font-mono flex items-center gap-1.5"
+                            >
+                              <span className="text-zinc-200">{r.pattern}</span>
+                              <span className={r.action === "deny" ? "text-rose-400" : r.action === "confirm" ? "text-amber-300" : "text-emerald-400"}>
+                                {r.action}
+                              </span>
+                              <button
+                                onClick={async () => {
+                                  const next = {
+                                    ...guardrails,
+                                    rules: guardrails.rules.filter((_, idx) => idx !== i),
+                                  };
+                                  setGuardrails(next);
+                                  await api.saveGuardrails(next);
+                                }}
+                                className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {auditLogs.length > 0 && (
+                    <div className="t3-card rounded-xl overflow-hidden">
+                      <div className="px-4 py-2.5 border-b border-[#222227] flex items-center justify-between">
+                        <span className="text-xs font-semibold text-zinc-200">
+                          MCP Tool Call Audit Trail ({auditLogs.length})
+                        </span>
+                        <button
+                          onClick={() => api.getAuditLog(40).then(setAuditLogs)}
+                          className="text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                        >
+                          Refresh
+                        </button>
+                      </div>
+                      <div className="divide-y divide-[#1d1d22] max-h-56 overflow-y-auto">
+                        {auditLogs.map((a, i) => (
+                          <div key={i} className="px-4 py-2 text-xs flex items-center justify-between gap-3">
+                            <div className="min-w-0 truncate">
+                              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-zinc-400 mr-2">
+                                {a.source}
+                              </span>
+                              <span className="font-mono font-semibold text-zinc-200">
+                                {a.mcp}:{a.tool}
+                              </span>{" "}
+                              <span className="text-zinc-500">{a.detail}</span>
+                            </div>
+                            <span className={`font-mono text-[11px] shrink-0 ${a.status === "ok" ? "text-emerald-400" : "text-rose-400"}`}>
+                              {a.status} · {a.duration_ms}ms
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1309,30 +1625,67 @@ export default function App() {
                   )}
 
                   <div className="space-y-2">
-                    {sandboxes.map((s) => (
-                      <div key={s.id} className="p-4 rounded-xl t3-card flex items-center justify-between">
-                        <div>
-                          <div className="text-sm font-semibold flex items-center gap-2">
-                            {s.name}
-                            <span className="text-[10px] px-2 py-0.5 rounded bg-white/5 border border-[#27272d] font-mono text-zinc-300">
-                              {s.kind}
-                            </span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        value={sbExecCmd}
+                        onChange={(e) => setSbExecCmd(e.target.value)}
+                        placeholder="Command for sandbox Exec (e.g. uname -a)"
+                        className="px-3 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs font-mono flex-1"
+                      />
+                    </div>
+                    {sandboxes.map((s) => {
+                      const out = sbActionOut[s.id];
+                      return (
+                        <div key={s.id} className="p-4 rounded-xl t3-card space-y-2.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <div className="text-sm font-semibold flex items-center gap-2">
+                                {s.name}
+                                <span className="text-[10px] px-2 py-0.5 rounded bg-white/5 border border-[#27272d] font-mono text-zinc-300">
+                                  {s.kind}
+                                </span>
+                              </div>
+                              <div className="text-xs font-mono text-zinc-500 mt-0.5">
+                                {s.target || "-"} {s.path ? `· ${s.path}` : ""} {s.notes ? `· ${s.notes}` : ""}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              {(["status", "start", "stop", "exec"] as const).map((act) => (
+                                <button
+                                  key={act}
+                                  onClick={async () => {
+                                    const res = await api.sandboxAction(
+                                      s.id,
+                                      act,
+                                      act === "exec" ? sbExecCmd : null
+                                    );
+                                    setSbActionOut((prev) => ({ ...prev, [s.id]: res }));
+                                    notify(`${s.name} ${act}: ${res.ok ? "OK" : "failed"}`, "sandbox", res.ok ? "ok" : "warn");
+                                  }}
+                                  className="px-2 py-1 rounded bg-[#1c1c21] hover:bg-[#25252c] border border-[#2a2a32] text-[11px] font-mono text-zinc-200 cursor-pointer"
+                                >
+                                  {act}
+                                </button>
+                              ))}
+                              <button
+                                onClick={async () => {
+                                  await api.deleteSandbox(s.id);
+                                  refresh();
+                                }}
+                                className="p-1.5 text-rose-400 hover:bg-rose-500/15 rounded-lg cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
-                          <div className="text-xs font-mono text-zinc-500 mt-0.5">
-                            {s.target || "-"} {s.path ? `· ${s.path}` : ""} {s.notes ? `· ${s.notes}` : ""}
-                          </div>
+                          {out && (
+                            <pre className={`p-2.5 rounded-lg bg-[#0b0b0d] border text-[11px] font-mono overflow-x-auto max-h-36 ${out.ok ? "border-emerald-500/30 text-emerald-300" : "border-rose-500/30 text-rose-300"}`}>
+                              $ {out.action}{"\n"}{out.output}
+                            </pre>
+                          )}
                         </div>
-                        <button
-                          onClick={async () => {
-                            await api.deleteSandbox(s.id);
-                            refresh();
-                          }}
-                          className="p-1.5 text-rose-400 hover:bg-rose-500/15 rounded-lg cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -2724,6 +3077,97 @@ export default function App() {
                           </button>
                         ))}
                       </div>
+                    </div>
+
+                    <div className="t3-card rounded-xl p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-semibold text-zinc-200">
+                            Live Remote Registry Search
+                          </div>
+                          <div className="text-[11px] text-zinc-400">
+                            Query npm, crates.io, or GitHub directly for MCP servers and AI packages
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <select
+                            value={regKind}
+                            onChange={(e) => setRegKind(e.target.value as "npm" | "crates" | "github")}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs"
+                          >
+                            <option value="npm">npm</option>
+                            <option value="crates">crates.io</option>
+                            <option value="github">GitHub</option>
+                          </select>
+                          <input
+                            value={regQuery}
+                            onChange={(e) => setRegQuery(e.target.value)}
+                            placeholder="Search live registry (e.g. mcp postgres)..."
+                            className="px-3 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs w-56"
+                          />
+                          <button
+                            disabled={regLoading || !regQuery.trim()}
+                            onClick={async () => {
+                              setRegLoading(true);
+                              try {
+                                const items = await api.searchRemoteRegistry(regQuery.trim(), regKind);
+                                setRegResults(items);
+                              } catch (e) {
+                                notify(`Registry search failed: ${String(e)}`, "catalog", "error");
+                              } finally {
+                                setRegLoading(false);
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 text-xs font-semibold cursor-pointer"
+                          >
+                            {regLoading ? "Searching..." : "Search Live"}
+                          </button>
+                        </div>
+                      </div>
+                      {regResults.length > 0 && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          {regResults.map((r) => {
+                            const installed = Boolean(mcps[r.name]);
+                            return (
+                              <div key={r.id} className="p-3 rounded-lg bg-[#0b0b0d] border border-[#222227] flex items-start justify-between gap-3">
+                                <div className="min-w-0 space-y-1">
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-xs font-semibold font-mono text-zinc-100">{r.name}</span>
+                                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/5 text-zinc-400">
+                                      {r.source}
+                                    </span>
+                                  </div>
+                                  <div className="text-xs text-zinc-400 line-clamp-2">{r.description || r.package}</div>
+                                  <div className="text-[11px] font-mono text-zinc-500 truncate">
+                                    {r.command} {r.args.join(" ")}
+                                  </div>
+                                </div>
+                                <button
+                                  disabled={installed}
+                                  onClick={async () => {
+                                    await api.upsertMcp({
+                                      name: r.name,
+                                      command: r.command,
+                                      args: r.args,
+                                      url: null,
+                                      description: r.description || r.package,
+                                    });
+                                    notify(`Installed '${r.name}' from ${r.source}`, "catalog", "ok");
+                                    refresh();
+                                  }}
+                                  className={`px-2.5 py-1 rounded-md text-xs font-medium shrink-0 ${
+                                    installed
+                                      ? "bg-emerald-500/15 text-emerald-300"
+                                      : "bg-zinc-100 text-zinc-950 hover:bg-white cursor-pointer"
+                                  }`}
+                                >
+                                  {installed ? "Added" : "Install"}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
                     </div>
 
                     {show("mcps") && (() => {

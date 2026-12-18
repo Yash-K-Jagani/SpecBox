@@ -1,10 +1,14 @@
 pub mod adapters;
 pub mod backup;
+pub mod budget;
 pub mod environments;
 pub mod error;
+pub mod guardrails;
 pub mod mcp_server;
 pub mod models;
 pub mod probe;
+pub mod proxy;
+pub mod registry;
 pub mod sdks;
 pub mod secrets;
 pub mod security;
@@ -15,9 +19,21 @@ pub use backup::{
     backup_init, backup_pull, backup_push, backup_status, export_bundle, import_bundle,
     install_skill_from_git, BackupStatus, PortableBundle,
 };
+pub use budget::{analyze_context_budget, BudgetItem, ContextBudgetReport};
 pub use environments::{
-    detect_environments, load_environments, remove_sandbox, upsert_sandbox, DetectedRuntime,
-    EnvDiscoveryReport, EnvKind, EnvironmentStore, SandboxEnv,
+    detect_environments, load_environments, remove_sandbox, run_sandbox_action, upsert_sandbox,
+    DetectedRuntime, EnvDiscoveryReport, EnvKind, EnvironmentStore, SandboxActionResult,
+    SandboxEnv,
+};
+pub use guardrails::{
+    append_audit_log, evaluate_tool_policy, load_audit_log, load_guardrails, make_audit_entry,
+    redact_sensitive_output, save_guardrails, AuditEntry, GuardrailsConfig, PolicyDecision,
+    ToolPolicyAction, ToolPolicyRule,
+};
+pub use proxy::{call_mcp_tool, serve_mcp_proxy, ToolCallResult};
+pub use registry::{
+    export_team_manifest, import_team_manifest, search_remote_registry, RemoteRegistryItem,
+    TeamManifest,
 };
 pub use error::{Result, SpecBoxError};
 pub use mcp_server::{build_full_context, serve_mcp_stdio, SpecBoxContext};

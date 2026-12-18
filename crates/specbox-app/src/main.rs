@@ -5,15 +5,19 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use specbox_core::{
-    backup_init, backup_pull, backup_push, backup_status, check_drift, detect_environments,
-    detect_workspace_sdks, doctor, export_bundle, import_bundle, import_from_targets,
-    inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, load_environments,
-    load_sdks, load_tools_cache, preview_sync_diffs, probe_mcp, remove_sandbox, remove_sdk,
-    remove_secret, rollback_snapshot, save_tools_cache_entry, security_audit, set_secret,
-    sync_all, upsert_sandbox, upsert_sdk, AgentStatus, BackupStatus, CustomTarget, DriftItem,
-    EnvDiscoveryReport, EnvKind, FileDiff, McpConfigFormat, McpServer, MemoryEntry, MemoryScope,
-    PortableBundle, ProbeResult, Profile, RuleEntry, SandboxEnv, SdkEntry, SdkLanguage,
-    SecurityFinding, SkillEntry, SnapshotInfo, Store, TargetId,
+    analyze_context_budget, backup_init, backup_pull, backup_push, backup_status,
+    check_drift, detect_environments, detect_workspace_sdks, doctor, export_bundle,
+    import_bundle, import_from_targets,
+    inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, load_audit_log,
+    load_environments, load_guardrails, load_sdks, load_tools_cache, preview_sync_diffs, probe_mcp,
+    remove_sandbox, remove_sdk, remove_secret, rollback_snapshot, run_sandbox_action,
+    save_tools_cache_entry, security_audit, set_secret,
+    sync_all, upsert_sandbox, upsert_sdk, AgentStatus, AuditEntry, BackupStatus,
+    ContextBudgetReport, CustomTarget, DriftItem, EnvDiscoveryReport, EnvKind, FileDiff,
+    GuardrailsConfig, McpConfigFormat, McpServer, MemoryEntry, MemoryScope, PortableBundle,
+    ProbeResult, Profile, RemoteRegistryItem, RuleEntry, SandboxActionResult, SandboxEnv,
+    SdkEntry, SdkLanguage, SecurityFinding, SkillEntry, SnapshotInfo, Store, TargetId,
+    ToolCallResult,
 };
 
 #[derive(Serialize)]
@@ -762,6 +766,68 @@ fn delete_secret(key: String) -> Result<(), String> {
     remove_secret(&open_store()?, &key).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn call_mcp_tool(
+    mcp: String,
+    tool: String,
+    arguments: serde_json::Value,
+) -> Result<ToolCallResult, String> {
+    specbox_core::call_mcp_tool(&open_store()?, &mcp, &tool, arguments, "playground")
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_guardrails() -> Result<GuardrailsConfig, String> {
+    load_guardrails(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_guardrails(config: GuardrailsConfig) -> Result<(), String> {
+    specbox_core::save_guardrails(&open_store()?, &config).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_audit_log(limit: Option<usize>) -> Result<Vec<AuditEntry>, String> {
+    load_audit_log(&open_store()?, limit.unwrap_or(50)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_context_budget(workspace: Option<String>) -> Result<ContextBudgetReport, String> {
+    let proj = workspace.map(PathBuf::from);
+    analyze_context_budget(&open_store()?, proj.as_deref()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn sandbox_action(
+    id: String,
+    action: String,
+    command: Option<String>,
+) -> Result<SandboxActionResult, String> {
+    run_sandbox_action(&open_store()?, &id, &action, command.as_deref()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn search_remote_registry(query: String, kind: String) -> Result<Vec<RemoteRegistryItem>, String> {
+    specbox_core::search_remote_registry(&query, &kind).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_team_manifest(workspace: Option<String>) -> Result<String, String> {
+    let dir = workspace
+        .map(PathBuf::from)
+        .ok_or_else(|| "Select a workspace first".to_string())?;
+    let p = specbox_core::export_team_manifest(&open_store()?, &dir).map_err(|e| e.to_string())?;
+    Ok(p.display().to_string())
+}
+
+#[tauri::command]
+fn import_team_manifest(workspace: Option<String>) -> Result<usize, String> {
+    let dir = workspace
+        .map(PathBuf::from)
+        .ok_or_else(|| "Select a workspace first".to_string())?;
+    specbox_core::import_team_manifest(&open_store()?, &dir).map_err(|e| e.to_string())
+}
+
 fn main() {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
@@ -869,6 +935,15 @@ fn main() {
             api_export_bundle,
             api_import_bundle,
             get_drift,
+            call_mcp_tool,
+            get_guardrails,
+            save_guardrails,
+            get_audit_log,
+            get_context_budget,
+            sandbox_action,
+            search_remote_registry,
+            export_team_manifest,
+            import_team_manifest,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpecBox desktop app");

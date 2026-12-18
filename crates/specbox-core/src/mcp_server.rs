@@ -144,7 +144,7 @@ pub fn serve_mcp_stdio(store: &Store, home_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn tool_definitions() -> Value {
+pub(crate) fn tool_definitions() -> Value {
     json!([
         {
             "name": "specbox_overview",
@@ -212,6 +212,15 @@ fn tool_definitions() -> Value {
             }
         }
     ])
+}
+
+pub(crate) fn handle_builtin_tool_call(
+    store: &Store,
+    home_dir: &Path,
+    name: &str,
+    args: &Value,
+) -> Result<Value> {
+    handle_tool_call(store, home_dir, name, args)
 }
 
 fn handle_tool_call(store: &Store, home_dir: &Path, name: &str, args: &Value) -> Result<Value> {
