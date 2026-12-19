@@ -8,12 +8,13 @@ use std::fs;
 use std::path::PathBuf;
 
 use specbox_core::{
-    analyze_context_budget, backup_init, backup_pull, backup_push, build_full_context,
-    call_mcp_tool, check_drift, detect_environments, detect_workspace_sdks, doctor, export_bundle,
-    export_team_manifest, import_bundle, import_from_targets, import_team_manifest,
-    install_skill_from_git, list_secret_keys, list_snapshots, load_audit_log, load_environments,
-    load_sdks, probe_all_mcps, remove_sandbox, remove_sdk, remove_secret, rollback_snapshot,
-    run_sandbox_action, search_remote_registry, security_audit, serve_mcp_proxy, serve_mcp_stdio,
+    analyze_context_budget, auto_switch_profile, backup_init, backup_pull, backup_push,
+    build_full_context, call_mcp_tool, check_drift, compute_telemetry, detect_environments,
+    detect_workspace_sdks, doctor, export_bundle, export_team_manifest, import_bundle,
+    import_from_targets, import_team_manifest, install_skill_from_git, list_secret_keys,
+    list_snapshots, load_audit_log, load_environments, load_sdks, probe_all_mcps, remove_sandbox,
+    remove_sdk, remove_secret, rollback_snapshot, run_eval_suite, run_sandbox_action,
+    run_workflow_by_id, search_remote_registry, security_audit, serve_mcp_proxy, serve_mcp_stdio,
     set_secret, sync_all, upsert_sandbox, upsert_sdk, EnvKind, McpServer, MemoryScope,
     PortableBundle, Profile, SandboxEnv, SdkEntry, SdkLanguage, Store, TargetId,
 };
@@ -181,6 +182,17 @@ enum Commands {
     Team {
         /// `export` or `import`
         action: String,
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
+    /// Run all saved MCP eval cases (`evals.toml`)
+    Eval,
+    /// Run a saved multi-step tool workflow by ID
+    Workflow { id: String },
+    /// Show latency and reliability telemetry aggregated from `audit.jsonl`
+    Telemetry,
+    /// Auto-switch active SpecBox profile based on the project's detected language
+    AutoProfile {
         #[arg(long)]
         project: Option<PathBuf>,
     },
@@ -1237,6 +1249,56 @@ fn main() -> Result<()> {
                     println!("{} Imported {} item(s) from .specbox.toml", "✓".green(), n);
                 }
                 _ => anyhow::bail!("Unknown team action '{action}'. Use 'export' or 'import'."),
+            }
+        }
+        Commands::Eval => {
+            let store = resolve_store(cli.root, false)?;
+            let results = run_eval_suite(&store)?;
+            for r in &results {
+                println!(
+                    "{} {} ({}ms) — {}",
+                    if r.passed { "✓".green() } else { "✗".red() },
+                    r.name.bold(),
+                    r.duration_ms,
+                    r.detail
+                );
+            }
+            if results.iter().any(|r| !r.passed) {
+                std::process::exit(1);
+            }
+        }
+        Commands::Workflow { id } => {
+            let store = resolve_store(cli.root, false)?;
+            let res = run_workflow_by_id(&store, &id)?;
+            println!(
+                "{} Workflow '{}' ({}ms, {} step(s))\n{}",
+                if res.ok { "✓".green() } else { "✗".red() },
+                res.name,
+                res.total_duration_ms,
+                res.steps.len(),
+                res.final_output
+            );
+        }
+        Commands::Telemetry => {
+            let store = resolve_store(cli.root, false)?;
+            let t = compute_telemetry(&store)?;
+            println!(
+                "Telemetry: {} calls ({} ok, {} err, {} denied) | avg={}ms, p95={}ms",
+                t.total_calls, t.ok_count, t.error_count, t.denied_count, t.avg_latency_ms, t.p95_latency_ms
+            );
+            for m in t.by_mcp {
+                println!(
+                    "  {} — {} calls (ok={}, err={}, denied={}) avg={}ms p95={}ms",
+                    m.mcp.bold(), m.calls, m.ok_count, m.error_count, m.denied_count, m.avg_latency_ms, m.p95_latency_ms
+                );
+            }
+        }
+        Commands::AutoProfile { project } => {
+            let store = resolve_store(cli.root, false)?;
+            let proj = project.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            match auto_switch_profile(&store, &proj)? {
+                Some(p) => println!("{} Switched active profile to '{}'", "✓".green(), p),
+                None => println!("No matching language profile found for {}", proj.display()),
             }
         }
     }

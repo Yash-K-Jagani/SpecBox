@@ -55,8 +55,12 @@ import type {
   DriftItem,
   EnvDiscoveryReport,
   EnvKind,
+  EvalCase,
+  EvalResult,
   FileDiff,
   GuardrailsConfig,
+  HookEvent,
+  HookRule,
   McpServer,
   MemoryEntry,
   ProbeResult,
@@ -72,8 +76,11 @@ import type {
   SnapshotInfo,
   StatusDto,
   TargetId,
+  TelemetrySummary,
   ToolCallResult,
   ToolPolicyAction,
+  ToolWorkflow,
+  WorkflowRunResult,
 } from "./types";
 
 type TabId =
@@ -207,6 +214,20 @@ export default function App() {
   const [regKind, setRegKind] = useState<"npm" | "crates" | "github">("npm");
   const [regResults, setRegResults] = useState<RemoteRegistryItem[]>([]);
   const [regLoading, setRegLoading] = useState(false);
+  const [evals, setEvals] = useState<EvalCase[]>([]);
+  const [evalResults, setEvalResults] = useState<EvalResult[]>([]);
+  const [evName, setEvName] = useState("");
+  const [evMcp, setEvMcp] = useState("");
+  const [evTool, setEvTool] = useState("");
+  const [evContains, setEvContains] = useState("");
+  const [workflows, setWorkflows] = useState<ToolWorkflow[]>([]);
+  const [wfName, setWfName] = useState("");
+  const [wfStepsJson, setWfStepsJson] = useState('[{"mcp":"filesystem","tool":"list_directory","arguments":{"path":"."}}]');
+  const [wfRunResult, setWfRunResult] = useState<WorkflowRunResult | null>(null);
+  const [hooks, setHooks] = useState<HookRule[]>([]);
+  const [hkEvent, setHkEvent] = useState<HookEvent>("post-sync");
+  const [hkCmd, setHkCmd] = useState("");
+  const [telemetry, setTelemetry] = useState<TelemetrySummary | null>(null);
 
   // Forms
   const [mcpName, setMcpName] = useState("");
@@ -320,6 +341,10 @@ export default function App() {
       api.getGuardrails().then(setGuardrails).catch(() => {});
       api.getAuditLog(40).then(setAuditLogs).catch(() => {});
       api.getContextBudget(activeWorkspace).then(setBudget).catch(() => {});
+      api.listEvals().then(setEvals).catch(() => {});
+      api.listWorkflows().then(setWorkflows).catch(() => {});
+      api.listHooks().then(setHooks).catch(() => {});
+      api.getTelemetry().then(setTelemetry).catch(() => {});
     } catch (e) {
       notify(String(e), "app", "error");
     }
@@ -943,6 +968,91 @@ export default function App() {
                       </button>
                     </div>
                   </div>
+
+                  <div className="t3-card rounded-xl p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-semibold text-zinc-200">
+                          Event Hooks & Auto-Profile Switching
+                        </div>
+                        <div className="text-[11px] text-zinc-400">
+                          Run shell hooks on SpecBox events or auto-select profile from workspace language
+                        </div>
+                      </div>
+                      <button
+                        disabled={!activeWorkspace}
+                        onClick={async () => {
+                          const matched = await api.autoSwitchProfile(activeWorkspace);
+                          notify(
+                            matched ? `Auto-switched profile to '${matched}'` : "No matching language profile found",
+                            "hooks",
+                            matched ? "ok" : "info"
+                          );
+                          refresh();
+                        }}
+                        className="px-2.5 py-1 rounded-md bg-[#1c1c21] hover:bg-[#25252c] disabled:opacity-40 border border-[#2c2c34] text-xs text-zinc-200 cursor-pointer"
+                      >
+                        Auto-Switch Profile
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <select
+                        value={hkEvent}
+                        onChange={(e) => setHkEvent(e.target.value as HookEvent)}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs"
+                      >
+                        <option value="post-sync">post-sync</option>
+                        <option value="guardrail-deny">guardrail-deny</option>
+                        <option value="pre-tool-call">pre-tool-call</option>
+                        <option value="post-tool-call">post-tool-call</option>
+                      </select>
+                      <input
+                        value={hkCmd}
+                        onChange={(e) => setHkCmd(e.target.value)}
+                        placeholder="Shell command (e.g. specbox budget)"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs font-mono flex-1 min-w-48"
+                      />
+                      <button
+                        onClick={async () => {
+                          if (!hkCmd.trim()) return;
+                          await api.saveHook({
+                            id: `hook-${Date.now()}`,
+                            event: hkEvent,
+                            command: hkCmd.trim(),
+                            enabled: true,
+                          });
+                          setHkCmd("");
+                          notify("Saved event hook", "hooks", "ok");
+                          refresh();
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-zinc-100 text-zinc-950 text-xs font-semibold cursor-pointer"
+                      >
+                        + Add Hook
+                      </button>
+                    </div>
+                    {hooks.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {hooks.map((h) => (
+                          <span
+                            key={h.id}
+                            className="px-2 py-0.5 rounded bg-[#0b0b0d] border border-[#25252b] text-[11px] font-mono flex items-center gap-1.5"
+                          >
+                            <span className="text-sky-300">{h.event}</span>
+                            <span className="text-zinc-300">{h.command}</span>
+                            <button
+                              onClick={async () => {
+                                await api.deleteHook(h.id);
+                                refresh();
+                              }}
+                              className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1465,6 +1575,197 @@ export default function App() {
                       </div>
                     </div>
                   )}
+
+                  {telemetry && telemetry.total_calls > 0 && (
+                    <div className="t3-card rounded-xl p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-xs font-semibold text-zinc-200">
+                          Latency & Reliability Telemetry
+                        </div>
+                        <div className="text-[11px] font-mono text-zinc-400">
+                          {telemetry.total_calls} calls · {telemetry.ok_count} ok · {telemetry.error_count} err · {telemetry.denied_count} denied · avg {telemetry.avg_latency_ms}ms · p95 {telemetry.p95_latency_ms}ms
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                        {telemetry.by_mcp.map((m) => (
+                          <div key={m.mcp} className="px-3 py-2 rounded-lg bg-[#0b0b0d] border border-[#222227] flex items-center justify-between text-xs">
+                            <span className="font-mono font-semibold text-zinc-200">{m.mcp}</span>
+                            <span className="font-mono text-[11px] text-zinc-400">
+                              {m.calls} calls · {m.ok_count}/{m.calls} ok · avg {m.avg_latency_ms}ms · p95 {m.p95_latency_ms}ms
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="t3-card rounded-xl p-4 space-y-3">
+                    <div>
+                      <div className="text-xs font-semibold text-zinc-200">
+                        Multi-Step Tool Workflows (Composite Proxy Tools)
+                      </div>
+                      <div className="text-[11px] text-zinc-400">
+                        Chain tools with <code className="font-mono">{`{{prev}}`}</code> piping; saved workflows are exposed as <code className="font-mono">workflow__&lt;id&gt;</code> in <code className="font-mono">specbox proxy</code>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        value={wfName}
+                        onChange={(e) => setWfName(e.target.value)}
+                        placeholder="Workflow name (e.g. inspect-repo)"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs flex-1 min-w-44"
+                      />
+                      <button
+                        onClick={async () => {
+                          if (!wfName.trim()) return;
+                          try {
+                            const steps = JSON.parse(wfStepsJson);
+                            const id = wfName.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+                            await api.saveWorkflow({ id, name: wfName.trim(), description: `${steps.length} step(s)`, steps });
+                            setWfName("");
+                            notify(`Saved workflow '${id}'`, "workflow", "ok");
+                            refresh();
+                          } catch (e) {
+                            notify(`Invalid steps JSON: ${String(e)}`, "workflow", "error");
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#1c1c21] border border-[#2a2a32] text-xs cursor-pointer"
+                      >
+                        + Save Workflow
+                      </button>
+                    </div>
+                    <textarea
+                      value={wfStepsJson}
+                      onChange={(e) => setWfStepsJson(e.target.value)}
+                      rows={2}
+                      className="w-full px-3 py-2 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs font-mono text-zinc-200"
+                    />
+                    {workflows.length > 0 && (
+                      <div className="space-y-1.5">
+                        {workflows.map((w) => (
+                          <div key={w.id} className="px-3 py-2 rounded-lg bg-[#0b0b0d] border border-[#222227] flex items-center justify-between text-xs">
+                            <div>
+                              <span className="font-semibold text-zinc-200">{w.name}</span>{" "}
+                              <span className="font-mono text-zinc-500">workflow__{w.id} ({w.steps.length} steps)</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={async () => {
+                                  const res = await api.runWorkflow(w.id);
+                                  setWfRunResult(res);
+                                  notify(`Workflow '${w.name}': ${res.ok ? "OK" : "failed"} (${res.total_duration_ms}ms)`, "workflow", res.ok ? "ok" : "warn");
+                                }}
+                                className="px-2.5 py-1 rounded bg-zinc-100 text-zinc-950 text-[11px] font-semibold cursor-pointer"
+                              >
+                                Run
+                              </button>
+                              <button
+                                onClick={async () => {
+                                  await api.deleteWorkflow(w.id);
+                                  refresh();
+                                }}
+                                className="text-rose-400 hover:text-rose-300 cursor-pointer"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {wfRunResult && (
+                      <pre className="p-3 rounded-lg bg-[#0b0b0d] border border-[#222227] text-[11px] font-mono text-zinc-300 overflow-x-auto max-h-40">
+                        {wfRunResult.final_output}
+                      </pre>
+                    )}
+                  </div>
+
+                  <div className="t3-card rounded-xl p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="text-xs font-semibold text-zinc-200">
+                          MCP Eval & Regression Suite
+                        </div>
+                        <div className="text-[11px] text-zinc-400">
+                          Verify MCP tools return expected outputs within latency budgets
+                        </div>
+                      </div>
+                      <button
+                        disabled={evals.length === 0}
+                        onClick={async () => {
+                          const res = await api.runEvals();
+                          setEvalResults(res);
+                          const passed = res.filter((r) => r.passed).length;
+                          notify(`Evals: ${passed}/${res.length} passed`, "eval", passed === res.length ? "ok" : "warn");
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 text-xs font-semibold cursor-pointer"
+                      >
+                        Run All Evals ({evals.length})
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        value={evName}
+                        onChange={(e) => setEvName(e.target.value)}
+                        placeholder="Eval name"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs w-36"
+                      />
+                      <input
+                        value={evMcp}
+                        onChange={(e) => setEvMcp(e.target.value)}
+                        placeholder="MCP"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs font-mono w-28"
+                      />
+                      <input
+                        value={evTool}
+                        onChange={(e) => setEvTool(e.target.value)}
+                        placeholder="Tool"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs font-mono w-32"
+                      />
+                      <input
+                        value={evContains}
+                        onChange={(e) => setEvContains(e.target.value)}
+                        placeholder="Expect output contains (opt)"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs flex-1 min-w-36"
+                      />
+                      <button
+                        onClick={async () => {
+                          if (!evName.trim() || !evMcp.trim() || !evTool.trim()) return;
+                          await api.saveEval({
+                            id: `eval-${Date.now()}`,
+                            name: evName.trim(),
+                            mcp: evMcp.trim(),
+                            tool: evTool.trim(),
+                            arguments: {},
+                            expect_ok: true,
+                            expect_contains: evContains.trim() || null,
+                            max_latency_ms: 5000,
+                          });
+                          setEvName("");
+                          setEvMcp("");
+                          setEvTool("");
+                          setEvContains("");
+                          notify("Saved eval case", "eval", "ok");
+                          refresh();
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#1c1c21] border border-[#2a2a32] text-xs cursor-pointer"
+                      >
+                        + Add Eval
+                      </button>
+                    </div>
+                    {evalResults.length > 0 && (
+                      <div className="space-y-1">
+                        {evalResults.map((r) => (
+                          <div key={r.id} className="px-3 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#222227] flex items-center justify-between text-xs">
+                            <span className="font-semibold text-zinc-200">{r.name}</span>
+                            <span className={`font-mono text-[11px] ${r.passed ? "text-emerald-400" : "text-rose-400"}`}>
+                              {r.passed ? "✓ PASS" : "✗ FAIL"} · {r.detail}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 

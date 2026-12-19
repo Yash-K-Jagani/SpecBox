@@ -6,18 +6,19 @@ use std::path::PathBuf;
 
 use specbox_core::{
     analyze_context_budget, backup_init, backup_pull, backup_push, backup_status,
-    check_drift, detect_environments, detect_workspace_sdks, doctor, export_bundle,
-    import_bundle, import_from_targets,
-    inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, load_audit_log,
-    load_environments, load_guardrails, load_sdks, load_tools_cache, preview_sync_diffs, probe_mcp,
-    remove_sandbox, remove_sdk, remove_secret, rollback_snapshot, run_sandbox_action,
-    save_tools_cache_entry, security_audit, set_secret,
-    sync_all, upsert_sandbox, upsert_sdk, AgentStatus, AuditEntry, BackupStatus,
-    ContextBudgetReport, CustomTarget, DriftItem, EnvDiscoveryReport, EnvKind, FileDiff,
-    GuardrailsConfig, McpConfigFormat, McpServer, MemoryEntry, MemoryScope, PortableBundle,
-    ProbeResult, Profile, RemoteRegistryItem, RuleEntry, SandboxActionResult, SandboxEnv,
-    SdkEntry, SdkLanguage, SecurityFinding, SkillEntry, SnapshotInfo, Store, TargetId,
-    ToolCallResult,
+    check_drift, compute_telemetry, detect_environments, detect_workspace_sdks, doctor,
+    export_bundle, import_bundle, import_from_targets, inspect_agents, install_skill_from_git,
+    list_secret_keys, list_snapshots, load_audit_log, load_environments, load_evals,
+    load_guardrails, load_hooks, load_sdks, load_tools_cache, load_workflows, preview_sync_diffs,
+    probe_mcp, remove_eval, remove_hook, remove_sandbox, remove_sdk, remove_secret,
+    remove_workflow, rollback_snapshot, run_eval_suite, run_sandbox_action, run_workflow_by_id,
+    save_tools_cache_entry, security_audit, set_secret, sync_all, upsert_sandbox, upsert_sdk,
+    AgentStatus, AuditEntry, BackupStatus, ContextBudgetReport, CustomTarget, DriftItem,
+    EnvDiscoveryReport, EnvKind, EvalCase, EvalResult, FileDiff, GuardrailsConfig, HookRule,
+    McpConfigFormat, McpServer, MemoryEntry, MemoryScope, PortableBundle, ProbeResult, Profile,
+    RemoteRegistryItem, RuleEntry, SandboxActionResult, SandboxEnv, SdkEntry, SdkLanguage,
+    SecurityFinding, SkillEntry, SnapshotInfo, Store, TargetId, TelemetrySummary, ToolCallResult,
+    ToolWorkflow, WorkflowRunResult,
 };
 
 #[derive(Serialize)]
@@ -828,6 +829,74 @@ fn import_team_manifest(workspace: Option<String>) -> Result<usize, String> {
     specbox_core::import_team_manifest(&open_store()?, &dir).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn list_evals() -> Result<Vec<EvalCase>, String> {
+    load_evals(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_eval(eval: EvalCase) -> Result<(), String> {
+    specbox_core::save_eval(&open_store()?, eval).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_eval(id: String) -> Result<(), String> {
+    remove_eval(&open_store()?, &id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn run_evals() -> Result<Vec<EvalResult>, String> {
+    run_eval_suite(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_workflows() -> Result<Vec<ToolWorkflow>, String> {
+    load_workflows(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_workflow(workflow: ToolWorkflow) -> Result<(), String> {
+    specbox_core::save_workflow(&open_store()?, workflow).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_workflow(id: String) -> Result<(), String> {
+    remove_workflow(&open_store()?, &id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn run_workflow(id: String) -> Result<WorkflowRunResult, String> {
+    run_workflow_by_id(&open_store()?, &id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_hooks() -> Result<Vec<HookRule>, String> {
+    load_hooks(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_hook(hook: HookRule) -> Result<(), String> {
+    specbox_core::save_hook(&open_store()?, hook).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_hook(id: String) -> Result<(), String> {
+    remove_hook(&open_store()?, &id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn auto_switch_profile(workspace: Option<String>) -> Result<Option<String>, String> {
+    let dir = workspace
+        .map(PathBuf::from)
+        .ok_or_else(|| "Select a workspace first".to_string())?;
+    specbox_core::auto_switch_profile(&open_store()?, &dir).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn get_telemetry() -> Result<TelemetrySummary, String> {
+    compute_telemetry(&open_store()?).map_err(|e| e.to_string())
+}
+
 fn main() {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
@@ -944,6 +1013,19 @@ fn main() {
             search_remote_registry,
             export_team_manifest,
             import_team_manifest,
+            list_evals,
+            save_eval,
+            delete_eval,
+            run_evals,
+            list_workflows,
+            save_workflow,
+            delete_workflow,
+            run_workflow,
+            list_hooks,
+            save_hook,
+            delete_hook,
+            auto_switch_profile,
+            get_telemetry,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpecBox desktop app");

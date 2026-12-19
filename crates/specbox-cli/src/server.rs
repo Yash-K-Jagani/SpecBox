@@ -12,17 +12,20 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use specbox_core::{
-    analyze_context_budget, backup_init, backup_pull, backup_push, backup_status, call_mcp_tool,
-    check_drift, detect_environments, detect_workspace_sdks, doctor, export_bundle,
-    export_team_manifest, import_bundle, import_from_targets, import_team_manifest,
-    inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, load_audit_log,
-    load_environments, load_guardrails, load_sdks, load_tools_cache, preview_sync_diffs, probe_mcp,
-    remove_sandbox, remove_sdk, remove_secret, rollback_snapshot, run_sandbox_action,
-    save_guardrails, save_tools_cache_entry, search_remote_registry, security_audit, set_secret,
-    sync_all, upsert_sandbox, upsert_sdk, AuditEntry, ContextBudgetReport, CustomTarget, DriftItem,
-    EnvKind, GuardrailsConfig, McpConfigFormat, McpServer, MemoryScope, PortableBundle, Profile,
+    analyze_context_budget, auto_switch_profile, backup_init, backup_pull, backup_push,
+    backup_status, call_mcp_tool, check_drift, compute_telemetry, detect_environments,
+    detect_workspace_sdks, doctor, export_bundle, export_team_manifest, import_bundle,
+    import_from_targets, import_team_manifest, inspect_agents, install_skill_from_git,
+    list_secret_keys, list_snapshots, load_audit_log, load_environments, load_evals,
+    load_guardrails, load_hooks, load_sdks, load_tools_cache, load_workflows, preview_sync_diffs,
+    probe_mcp, remove_eval, remove_hook, remove_sandbox, remove_sdk, remove_secret,
+    remove_workflow, rollback_snapshot, run_eval_suite, run_sandbox_action, run_workflow_by_id,
+    save_eval, save_guardrails, save_hook, save_tools_cache_entry, save_workflow,
+    search_remote_registry, security_audit, set_secret, sync_all, upsert_sandbox, upsert_sdk,
+    AuditEntry, ContextBudgetReport, CustomTarget, DriftItem, EnvKind, EvalCase, EvalResult,
+    GuardrailsConfig, HookRule, McpConfigFormat, McpServer, MemoryScope, PortableBundle, Profile,
     RemoteRegistryItem, SandboxActionResult, SandboxEnv, SdkEntry, SdkLanguage, SecurityFinding,
-    Store, TargetId, ToolCallResult,
+    Store, TargetId, TelemetrySummary, ToolCallResult, ToolWorkflow, WorkflowRunResult,
 };
 
 static FRONTEND_DIST: Dir = include_dir!("$CARGO_MANIFEST_DIR/../specbox-app/frontend/dist");
@@ -138,6 +141,19 @@ pub async fn run_server(root: Option<PathBuf>, port: u16) -> anyhow::Result<()> 
         .route("/api/search_remote_registry", post(api_search_remote_registry))
         .route("/api/export_team_manifest", post(api_export_team_manifest))
         .route("/api/import_team_manifest", post(api_import_team_manifest))
+        .route("/api/list_evals", post(api_list_evals))
+        .route("/api/save_eval", post(api_save_eval))
+        .route("/api/delete_eval", post(api_delete_eval))
+        .route("/api/run_evals", post(api_run_evals))
+        .route("/api/list_workflows", post(api_list_workflows))
+        .route("/api/save_workflow", post(api_save_workflow))
+        .route("/api/delete_workflow", post(api_delete_workflow))
+        .route("/api/run_workflow", post(api_run_workflow))
+        .route("/api/list_hooks", post(api_list_hooks))
+        .route("/api/save_hook", post(api_save_hook))
+        .route("/api/delete_hook", post(api_delete_hook))
+        .route("/api/auto_switch_profile", post(api_auto_switch_profile))
+        .route("/api/get_telemetry", post(api_get_telemetry))
         .route("/", get(serve_index))
         .route("/{*path}", get(serve_static))
         .with_state(state);
@@ -805,4 +821,61 @@ async fn api_export_team_manifest(State(s): State<Arc<AppState>>, Json(r): Json<
 async fn api_import_team_manifest(State(s): State<Arc<AppState>>, Json(r): Json<WorkspaceReq>) -> Result<Json<usize>, (StatusCode, String)> {
     let dir = r.workspace.map(PathBuf::from).ok_or((StatusCode::BAD_REQUEST, "Select a workspace first".to_string()))?;
     Ok(Json(import_team_manifest(&s.open_store()?, &dir).map_err(err500)?))
+}
+
+async fn api_list_evals(State(s): State<Arc<AppState>>) -> Result<Json<Vec<EvalCase>>, (StatusCode, String)> {
+    Ok(Json(load_evals(&s.open_store()?).map_err(err500)?))
+}
+#[derive(Deserialize)]
+struct SaveEvalReq { eval: EvalCase }
+async fn api_save_eval(State(s): State<Arc<AppState>>, Json(r): Json<SaveEvalReq>) -> Result<Json<()>, (StatusCode, String)> {
+    save_eval(&s.open_store()?, r.eval).map_err(err500)?;
+    Ok(Json(()))
+}
+async fn api_delete_eval(State(s): State<Arc<AppState>>, Json(r): Json<IdReq>) -> Result<Json<()>, (StatusCode, String)> {
+    remove_eval(&s.open_store()?, &r.id).map_err(err500)?;
+    Ok(Json(()))
+}
+async fn api_run_evals(State(s): State<Arc<AppState>>) -> Result<Json<Vec<EvalResult>>, (StatusCode, String)> {
+    Ok(Json(run_eval_suite(&s.open_store()?).map_err(err500)?))
+}
+
+async fn api_list_workflows(State(s): State<Arc<AppState>>) -> Result<Json<Vec<ToolWorkflow>>, (StatusCode, String)> {
+    Ok(Json(load_workflows(&s.open_store()?).map_err(err500)?))
+}
+#[derive(Deserialize)]
+struct SaveWorkflowReq { workflow: ToolWorkflow }
+async fn api_save_workflow(State(s): State<Arc<AppState>>, Json(r): Json<SaveWorkflowReq>) -> Result<Json<()>, (StatusCode, String)> {
+    save_workflow(&s.open_store()?, r.workflow).map_err(err500)?;
+    Ok(Json(()))
+}
+async fn api_delete_workflow(State(s): State<Arc<AppState>>, Json(r): Json<IdReq>) -> Result<Json<()>, (StatusCode, String)> {
+    remove_workflow(&s.open_store()?, &r.id).map_err(err500)?;
+    Ok(Json(()))
+}
+async fn api_run_workflow(State(s): State<Arc<AppState>>, Json(r): Json<IdReq>) -> Result<Json<WorkflowRunResult>, (StatusCode, String)> {
+    Ok(Json(run_workflow_by_id(&s.open_store()?, &r.id).map_err(err500)?))
+}
+
+async fn api_list_hooks(State(s): State<Arc<AppState>>) -> Result<Json<Vec<HookRule>>, (StatusCode, String)> {
+    Ok(Json(load_hooks(&s.open_store()?).map_err(err500)?))
+}
+#[derive(Deserialize)]
+struct SaveHookReq { hook: HookRule }
+async fn api_save_hook(State(s): State<Arc<AppState>>, Json(r): Json<SaveHookReq>) -> Result<Json<()>, (StatusCode, String)> {
+    save_hook(&s.open_store()?, r.hook).map_err(err500)?;
+    Ok(Json(()))
+}
+async fn api_delete_hook(State(s): State<Arc<AppState>>, Json(r): Json<IdReq>) -> Result<Json<()>, (StatusCode, String)> {
+    remove_hook(&s.open_store()?, &r.id).map_err(err500)?;
+    Ok(Json(()))
+}
+
+async fn api_auto_switch_profile(State(s): State<Arc<AppState>>, Json(r): Json<WorkspaceReq>) -> Result<Json<Option<String>>, (StatusCode, String)> {
+    let dir = r.workspace.map(PathBuf::from).ok_or((StatusCode::BAD_REQUEST, "Select a workspace first".to_string()))?;
+    Ok(Json(auto_switch_profile(&s.open_store()?, &dir).map_err(err500)?))
+}
+
+async fn api_get_telemetry(State(s): State<Arc<AppState>>) -> Result<Json<TelemetrySummary>, (StatusCode, String)> {
+    Ok(Json(compute_telemetry(&s.open_store()?).map_err(err500)?))
 }

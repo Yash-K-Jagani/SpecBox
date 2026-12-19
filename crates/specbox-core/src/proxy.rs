@@ -12,10 +12,12 @@ use crate::guardrails::{
     append_audit_log, evaluate_tool_policy, load_guardrails, make_audit_entry,
     redact_sensitive_output, ToolPolicyAction,
 };
+use crate::hooks::{run_hooks, HookEvent};
 use crate::mcp_server::{handle_builtin_tool_call, tool_definitions as builtin_tool_definitions};
 use crate::probe::load_tools_cache;
 use crate::secrets::resolve_mcp_secrets;
 use crate::store::Store;
+use crate::workflows::{load_workflows, run_workflow_by_id};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ToolCallResult {
@@ -46,6 +48,11 @@ pub fn call_mcp_tool(
             store,
             &make_audit_entry(source, mcp_name, tool_name, "denied", 0, &decision.reason),
         );
+        let _ = run_hooks(
+            store,
+            HookEvent::GuardrailDeny,
+            &[("SPECBOX_MCP", mcp_name), ("SPECBOX_TOOL", tool_name)],
+        );
         return Ok(ToolCallResult {
             ok: false,
             mcp: mcp_name.to_string(),
@@ -66,11 +73,20 @@ pub fn call_mcp_tool(
     let srv = resolve_mcp_secrets(raw_srv);
 
     let Some(cmd) = &srv.command else {
-        let msg = if let Some(url) = &srv.url {
-            format!("HTTP MCP live tool execution is not supported yet for '{url}'; use stdio MCPs.")
-        } else {
-            "MCP server has no command configured".to_string()
-        };
+        if let Some(url) = &srv.url {
+            return call_http_mcp_tool(
+                store,
+                mcp_name,
+                tool_name,
+                arguments,
+                url,
+                &srv.headers,
+                source,
+                start,
+                decision.action,
+            );
+        }
+        let msg = "MCP server has no command or url configured".to_string();
         let _ = append_audit_log(
             store,
             &make_audit_entry(source, mcp_name, tool_name, "error", 0, &msg),
@@ -290,6 +306,25 @@ pub fn serve_mcp_proxy(store: &Store, home_dir: &Path, project_dir: Option<&Path
                             }
                         }),
                     }
+                } else if let Some(wf_id) = tool_name.strip_prefix("workflow__") {
+                    match run_workflow_by_id(store, wf_id) {
+                        Ok(res) => json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {
+                                "isError": !res.ok,
+                                "content": [{ "type": "text", "text": res.final_output }]
+                            }
+                        }),
+                        Err(e) => json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": {
+                                "isError": true,
+                                "content": [{ "type": "text", "text": e.to_string() }]
+                            }
+                        }),
+                    }
                 } else if let Some((mcp, tool)) = tool_name.split_once("__") {
                     match call_mcp_tool(store, mcp, tool, args, "proxy") {
                         Ok(res) => json!({
@@ -367,5 +402,128 @@ fn aggregate_proxy_tools(store: &Store, project_dir: Option<&Path>) -> Result<Ve
         }
     }
 
+    if let Ok(workflows) = load_workflows(store) {
+        for wf in workflows {
+            all.push(json!({
+                "name": format!("workflow__{}", wf.id),
+                "description": format!("[Workflow: {}] {}", wf.name, wf.description),
+                "inputSchema": { "type": "object", "properties": {} },
+            }));
+        }
+    }
+
     Ok(all)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn call_http_mcp_tool(
+    store: &Store,
+    mcp_name: &str,
+    tool_name: &str,
+    arguments: Value,
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    source: &str,
+    start: Instant,
+    policy_action: ToolPolicyAction,
+) -> Result<ToolCallResult> {
+    let payload = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": {
+            "name": tool_name,
+            "arguments": if arguments.is_null() { json!({}) } else { arguments }
+        }
+    });
+    let body = serde_json::to_string(&payload)?;
+    let mut cmd = Command::new("curl");
+    cmd.args([
+        "-sS",
+        "--max-time",
+        "15",
+        "-X",
+        "POST",
+        "-H",
+        "Content-Type: application/json",
+        "-H",
+        "Accept: application/json, text/event-stream",
+    ]);
+    for (k, v) in headers {
+        cmd.arg("-H").arg(format!("{k}: {v}"));
+    }
+    cmd.args(["-d", &body, url]);
+
+    let out = cmd.output();
+    let duration_ms = start.elapsed().as_millis() as u64;
+    let gr = load_guardrails(store)?;
+    let redact = |s: String| -> String {
+        if gr.redact_secrets {
+            redact_sensitive_output(store, &s)
+        } else {
+            s
+        }
+    };
+
+    let (ok, content, raw_text, stderr_text, status) = match out {
+        Ok(o) if o.status.success() => {
+            let text = String::from_utf8_lossy(&o.stdout).to_string();
+            let err_s = String::from_utf8_lossy(&o.stderr).to_string();
+            let parsed = text
+                .lines()
+                .filter_map(|l| l.strip_prefix("data:").or(Some(l)))
+                .filter_map(|chunk| serde_json::from_str::<Value>(chunk.trim()).ok())
+                .find(|v| v.get("result").is_some() || v.get("error").is_some());
+            if let Some(val) = parsed {
+                if let Some(res) = val.get("result") {
+                    let is_err = res.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let pretty = redact(serde_json::to_string_pretty(res).unwrap_or_default());
+                    (!is_err, res.clone(), pretty, redact(err_s), if is_err { "tool-error" } else { "ok" })
+                } else {
+                    let err = val.get("error").cloned().unwrap_or(Value::Null);
+                    let pretty = redact(serde_json::to_string_pretty(&err).unwrap_or_default());
+                    (false, err, pretty, redact(err_s), "rpc-error")
+                }
+            } else {
+                let r = redact(text);
+                (true, json!({ "raw": r }), r, redact(err_s), "ok")
+            }
+        }
+        Ok(o) => {
+            let err = redact(String::from_utf8_lossy(&o.stderr).trim().to_string());
+            (false, json!({ "error": err }), err.clone(), err, "http-error")
+        }
+        Err(e) => {
+            let msg = format!("curl failed: {e}");
+            (false, json!({ "error": msg }), msg.clone(), msg, "error")
+        }
+    };
+
+    let _ = append_audit_log(
+        store,
+        &make_audit_entry(
+            source,
+            mcp_name,
+            tool_name,
+            status,
+            duration_ms,
+            raw_text.chars().take(180).collect::<String>(),
+        ),
+    );
+
+    Ok(ToolCallResult {
+        ok,
+        mcp: mcp_name.to_string(),
+        tool: tool_name.to_string(),
+        duration_ms,
+        content,
+        raw_text,
+        stderr: stderr_text,
+        policy_status: match policy_action {
+            ToolPolicyAction::Allow => "allowed",
+            ToolPolicyAction::Confirm => "confirmed",
+            ToolPolicyAction::Deny => "denied",
+        }
+        .to_string(),
+    })
 }

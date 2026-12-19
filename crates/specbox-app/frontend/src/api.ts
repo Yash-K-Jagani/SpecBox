@@ -7,8 +7,11 @@ import type {
   DriftItem,
   EnvDiscoveryReport,
   EnvKind,
+  EvalCase,
+  EvalResult,
   FileDiff,
   GuardrailsConfig,
+  HookRule,
   McpServer,
   MemoryEntry,
   ProbeResult,
@@ -25,7 +28,10 @@ import type {
   StatusDto,
   SyncReportDto,
   TargetId,
+  TelemetrySummary,
   ToolCallResult,
+  ToolWorkflow,
+  WorkflowRunResult,
 } from "./types";
 
 declare global {
@@ -270,4 +276,18 @@ export const api = {
     invoke<string>("export_team_manifest", { workspace }),
   importTeamManifest: (workspace: string | null = null) =>
     invoke<number>("import_team_manifest", { workspace }),
+  listEvals: () => invoke<EvalCase[]>("list_evals"),
+  saveEval: (ev: EvalCase) => invoke<void>("save_eval", { eval: ev }),
+  deleteEval: (id: string) => invoke<void>("delete_eval", { id }),
+  runEvals: () => invoke<EvalResult[]>("run_evals"),
+  listWorkflows: () => invoke<ToolWorkflow[]>("list_workflows"),
+  saveWorkflow: (workflow: ToolWorkflow) => invoke<void>("save_workflow", { workflow }),
+  deleteWorkflow: (id: string) => invoke<void>("delete_workflow", { id }),
+  runWorkflow: (id: string) => invoke<WorkflowRunResult>("run_workflow", { id }),
+  listHooks: () => invoke<HookRule[]>("list_hooks"),
+  saveHook: (hook: HookRule) => invoke<void>("save_hook", { hook }),
+  deleteHook: (id: string) => invoke<void>("delete_hook", { id }),
+  autoSwitchProfile: (workspace: string | null = null) =>
+    invoke<string | null>("auto_switch_profile", { workspace }),
+  getTelemetry: () => invoke<TelemetrySummary>("get_telemetry"),
 };

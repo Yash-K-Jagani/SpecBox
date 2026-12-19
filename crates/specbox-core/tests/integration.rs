@@ -479,3 +479,86 @@ fn test_guardrails_budget_audit_and_team_manifest() {
     assert!(imported >= 2);
     assert!(store2.load_mcps().unwrap().servers.contains_key("demo"));
 }
+
+#[test]
+fn test_evals_workflows_hooks_telemetry_and_secret_backends() {
+    use specbox_core::{
+        append_audit_log, auto_switch_profile, compute_telemetry, load_evals, load_hooks,
+        load_workflows, make_audit_entry, resolve_mcp_secrets, save_eval, save_hook, save_workflow,
+        EvalCase, HookEvent, HookRule, McpServer, Profile, ToolWorkflow, WorkflowStep,
+    };
+
+    let tmp = TempDir::new().unwrap();
+    let store = Store::init(tmp.path().join("s")).unwrap();
+
+    // Secret backends: ${env:...} and ${file:...}
+    let secret_file = tmp.path().join("tok.txt");
+    fs::write(&secret_file, "file-secret-123\n").unwrap();
+    std::env::set_var("SPECBOX_TEST_TOKEN", "env-secret-456");
+    let resolved = resolve_mcp_secrets(&McpServer {
+        enabled: true,
+        description: None,
+        command: Some("npx".into()),
+        args: vec![],
+        env: BTreeMap::from([
+            ("A".into(), "${env:SPECBOX_TEST_TOKEN}".into()),
+            ("B".into(), format!("${{file:{}}}", secret_file.display())),
+        ]),
+        url: None,
+        headers: BTreeMap::new(),
+        targets: None,
+    });
+    assert_eq!(resolved.env.get("A").map(String::as_str), Some("env-secret-456"));
+    assert_eq!(resolved.env.get("B").map(String::as_str), Some("file-secret-123"));
+
+    // Evals, Workflows, Hooks CRUD
+    save_eval(&store, EvalCase {
+        id: "e1".into(),
+        name: "Eval 1".into(),
+        mcp: "fs".into(),
+        tool: "list".into(),
+        arguments: serde_json::json!({}),
+        expect_ok: true,
+        expect_contains: None,
+        max_latency_ms: Some(1000),
+    }).unwrap();
+    assert_eq!(load_evals(&store).unwrap().len(), 1);
+
+    save_workflow(&store, ToolWorkflow {
+        id: "wf1".into(),
+        name: "WF 1".into(),
+        description: "desc".into(),
+        steps: vec![WorkflowStep { mcp: "fs".into(), tool: "list".into(), arguments: serde_json::json!({}) }],
+    }).unwrap();
+    assert_eq!(load_workflows(&store).unwrap().len(), 1);
+
+    save_hook(&store, HookRule {
+        id: "h1".into(),
+        event: HookEvent::PostSync,
+        command: "echo synced".into(),
+        enabled: true,
+    }).unwrap();
+    assert_eq!(load_hooks(&store).unwrap().len(), 1);
+
+    // Auto-switch profile
+    store.save_profile(&Profile {
+        name: "rust".into(),
+        description: None,
+        mcps: None,
+        skills: None,
+        rules: None,
+        memory_tags: None,
+    }).unwrap();
+    let proj = tmp.path().join("rust-proj");
+    fs::create_dir_all(&proj).unwrap();
+    fs::write(proj.join("Cargo.toml"), "[package]\nname=\"x\"\n").unwrap();
+    assert_eq!(auto_switch_profile(&store, &proj).unwrap().as_deref(), Some("rust"));
+
+    // Telemetry aggregation
+    append_audit_log(&store, &make_audit_entry("proxy", "fs", "read", "ok", 20, "ok")).unwrap();
+    append_audit_log(&store, &make_audit_entry("proxy", "fs", "del", "denied", 0, "blocked")).unwrap();
+    let tel = compute_telemetry(&store).unwrap();
+    assert_eq!(tel.total_calls, 2);
+    assert_eq!(tel.ok_count, 1);
+    assert_eq!(tel.denied_count, 1);
+}

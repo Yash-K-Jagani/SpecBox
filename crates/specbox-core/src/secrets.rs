@@ -96,11 +96,41 @@ fn resolve_map(map: &BTreeMap<String, String>) -> BTreeMap<String, String> {
 }
 
 fn resolve_value(val: &str) -> String {
-    if let Some(rest) = val.strip_prefix("${secret:") {
-        if let Some(key) = rest.strip_suffix('}') {
-            if let Ok(secret) = get_secret(key) {
-                return secret;
+    if let Some(key) = val.strip_prefix("${secret:").and_then(|r| r.strip_suffix('}')) {
+        if let Ok(secret) = get_secret(key) {
+            return secret;
+        }
+    } else if let Some(var) = val.strip_prefix("${env:").and_then(|r| r.strip_suffix('}')) {
+        if let Ok(v) = std::env::var(var) {
+            return v;
+        }
+    } else if let Some(op_ref) = val.strip_prefix("${op:").and_then(|r| r.strip_suffix('}')) {
+        if let Ok(out) = std::process::Command::new("op")
+            .args(["read", &format!("op://{op_ref}")])
+            .output()
+        {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !s.is_empty() {
+                    return s;
+                }
             }
+        }
+    } else if let Some(bw_item) = val.strip_prefix("${bw:").and_then(|r| r.strip_suffix('}')) {
+        if let Ok(out) = std::process::Command::new("bw")
+            .args(["get", "password", bw_item])
+            .output()
+        {
+            if out.status.success() {
+                let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !s.is_empty() {
+                    return s;
+                }
+            }
+        }
+    } else if let Some(file_path) = val.strip_prefix("${file:").and_then(|r| r.strip_suffix('}')) {
+        if let Ok(raw) = fs::read_to_string(file_path) {
+            return raw.trim().to_string();
         }
     }
     val.to_string()

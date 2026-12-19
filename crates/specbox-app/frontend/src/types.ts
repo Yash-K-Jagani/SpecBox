@@ -272,3 +272,80 @@ export interface RemoteRegistryItem {
   url?: string | null;
   source: string;
 }
+
+export interface EvalCase {
+  id: string;
+  name: string;
+  mcp: string;
+  tool: string;
+  arguments: unknown;
+  expect_ok: boolean;
+  expect_contains?: string | null;
+  max_latency_ms?: number | null;
+}
+
+export interface EvalResult {
+  id: string;
+  name: string;
+  passed: boolean;
+  duration_ms: number;
+  detail: string;
+}
+
+export interface WorkflowStep {
+  mcp: string;
+  tool: string;
+  arguments: unknown;
+}
+
+export interface ToolWorkflow {
+  id: string;
+  name: string;
+  description: string;
+  steps: WorkflowStep[];
+}
+
+export interface WorkflowRunResult {
+  id: string;
+  name: string;
+  ok: boolean;
+  total_duration_ms: number;
+  steps: {
+    step_index: number;
+    mcp: string;
+    tool: string;
+    ok: boolean;
+    duration_ms: number;
+    output: string;
+  }[];
+  final_output: string;
+}
+
+export type HookEvent = "pre-tool-call" | "post-tool-call" | "guardrail-deny" | "post-sync";
+
+export interface HookRule {
+  id: string;
+  event: HookEvent;
+  command: string;
+  enabled: boolean;
+}
+
+export interface McpTelemetryStat {
+  mcp: string;
+  calls: number;
+  ok_count: number;
+  error_count: number;
+  denied_count: number;
+  avg_latency_ms: number;
+  p95_latency_ms: number;
+}
+
+export interface TelemetrySummary {
+  total_calls: number;
+  ok_count: number;
+  error_count: number;
+  denied_count: number;
+  avg_latency_ms: number;
+  p95_latency_ms: number;
+  by_mcp: McpTelemetryStat[];
+}
