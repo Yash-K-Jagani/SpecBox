@@ -33,8 +33,8 @@ pub use agent_runner::{run_agent_arena, run_agent_prompt, AgentRunRequest, Agent
 pub use linter::{lint_rules_and_skills, LintIssue, LintReport};
 pub use scanner::{scan_project, ProjectScanReport};
 pub use scheduler::{
-    load_schedules, remove_schedule, run_schedule_now, save_schedule, ScheduleRunResult,
-    ScheduledJob,
+    load_schedules, remove_schedule, run_due_schedules, run_schedule_now, save_schedule,
+    ScheduleRunResult, ScheduledJob,
 };
 pub use budget::{analyze_context_budget, compare_profiles, BudgetItem, ContextBudgetReport, ProfileComparison};
 pub use ci::{run_ci_gate, CiCheck, CiGateReport};

@@ -1134,8 +1134,41 @@ export default function App() {
                             </span>
                           ))}
                         </div>
-                        <div className="text-[11px] text-zinc-400 font-mono">
-                          Recommended MCPs: {scanReport.recommended_mcps.join(", ")} · Rules: {scanReport.recommended_rules.join(", ")}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="text-[11px] text-zinc-400 font-mono">
+                            Recommended MCPs: {scanReport.recommended_mcps.join(", ")} · Rules: {scanReport.recommended_rules.join(", ")}
+                          </div>
+                          <button
+                            onClick={async () => {
+                              let added = 0;
+                              for (const name of scanReport.recommended_mcps) {
+                                const preset = MCP_CATALOG.find((m) => m.name === name);
+                                if (preset && !mcps[preset.name]) {
+                                  await api.upsertMcp({
+                                    name: preset.name,
+                                    command: preset.command,
+                                    args: preset.args,
+                                    env: preset.env,
+                                    url: null,
+                                    description: preset.description,
+                                  });
+                                  added++;
+                                }
+                              }
+                              for (const rName of scanReport.recommended_rules) {
+                                const preset = RULE_CATALOG.find((r) => r.name === rName);
+                                if (preset && !rules.some((r) => r.name === preset.name)) {
+                                  await api.upsertRule(preset.name, preset.content);
+                                  added++;
+                                }
+                              }
+                              notify(`Installed ${added} recommended item(s)`, "scan", "ok");
+                              refresh();
+                            }}
+                            className="px-2.5 py-1 rounded bg-[#1c1c21] hover:bg-[#25252c] border border-[#2c2c34] text-[11px] text-zinc-200 shrink-0 cursor-pointer"
+                          >
+                            + Install Recommended Stack
+                          </button>
                         </div>
                       </div>
                     )}
@@ -3004,6 +3037,22 @@ export default function App() {
                           [{iss.severity}] {iss.kind} '{iss.name}': {iss.message}
                         </div>
                       ))}
+                      {lintReport.compacted_rules_preview && (
+                        <div className="pt-2 border-t border-[#222227] flex items-center justify-between">
+                          <span className="text-[11px] text-zinc-500">
+                            Compacted rules preview ready ({lintReport.compacted_tokens} tokens)
+                          </span>
+                          <button
+                            onClick={() => {
+                              navigator.clipboard?.writeText(lintReport.compacted_rules_preview);
+                              notify("Copied compacted rules preview", "lint", "ok");
+                            }}
+                            className="px-2.5 py-1 rounded bg-[#1c1c21] border border-[#2a2a32] text-[11px] text-zinc-200 cursor-pointer"
+                          >
+                            Copy Compacted
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 

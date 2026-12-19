@@ -1038,6 +1038,16 @@ fn main() -> Result<()> {
                         Err(e) => eprintln!("{} Auto-sync failed: {e}", "✗".red()),
                     }
                 }
+                if let Ok(ran) = specbox_core::run_due_schedules(&store, &home) {
+                    for r in ran {
+                        println!(
+                            "{} Scheduled job '{}': {}",
+                            if r.ok { "✓".green() } else { "✗".red() },
+                            r.id,
+                            r.detail
+                        );
+                    }
+                }
             }
         }
         Commands::Env { action } => {

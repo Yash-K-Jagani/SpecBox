@@ -127,3 +127,25 @@ pub fn run_schedule_now(
         ran_at,
     })
 }
+
+/// Checks all enabled scheduled jobs and executes any whose `interval_mins` has elapsed.
+pub fn run_due_schedules(store: &Store, home_dir: &std::path::Path) -> Result<Vec<ScheduleRunResult>> {
+    let jobs = load_schedules(store)?;
+    let now = Utc::now();
+    let mut results = Vec::new();
+    for j in jobs.into_iter().filter(|j| j.enabled) {
+        let is_due = match j.last_run.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()) {
+            Some(last) => {
+                let elapsed = now.signed_duration_since(last.with_timezone(&Utc)).num_minutes();
+                elapsed >= j.interval_mins as i64
+            }
+            None => true,
+        };
+        if is_due {
+            if let Ok(res) = run_schedule_now(store, home_dir, &j.id) {
+                results.push(res);
+            }
+        }
+    }
+    Ok(results)
+}

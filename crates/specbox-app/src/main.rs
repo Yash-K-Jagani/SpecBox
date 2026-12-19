@@ -1023,6 +1023,12 @@ fn main() {
                 builder = builder.icon(icon.clone());
             }
             let _ = builder.build(app);
+            std::thread::spawn(|| loop {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                if let (Ok(store), Ok(home)) = (open_store(), home_dir()) {
+                    let _ = specbox_core::run_due_schedules(&store, &home);
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
