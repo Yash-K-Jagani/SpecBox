@@ -135,3 +135,115 @@ fn resolve_value(val: &str) -> String {
     }
     val.to_string()
 }
+
+fn keystream_xor(data: &[u8], passphrase: &str, salt: &[u8]) -> Vec<u8> {
+    let mut state: u64 = 0xcbf29ce484222325;
+    for &b in passphrase.as_bytes().iter().chain(salt.iter()) {
+        state ^= b as u64;
+        state = state.wrapping_mul(0x100000001b3);
+    }
+    data.iter()
+        .enumerate()
+        .map(|(i, &b)| {
+            state ^= (i as u64).wrapping_mul(0x9e3779b97f4a7c15);
+            state = state.rotate_left(13).wrapping_mul(0xbf58476d1ce4e5b9);
+            b ^ ((state >> 24) as u8)
+        })
+        .collect()
+}
+
+fn compute_tag(passphrase: &str, salt: &[u8], ciphertext: &[u8]) -> String {
+    let mut h: u64 = 0x84222325cbf29ce4;
+    for &b in passphrase
+        .as_bytes()
+        .iter()
+        .chain(salt.iter())
+        .chain(ciphertext.iter())
+    {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3).rotate_left(7);
+    }
+    format!("{h:016x}")
+}
+
+fn to_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn from_hex(s: &str) -> Result<Vec<u8>> {
+    if s.len() % 2 != 0 {
+        return Err(SpecBoxError::InvalidConfig("invalid hex length".into()));
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| {
+            u8::from_str_radix(&s[i..i + 2], 16)
+                .map_err(|e| SpecBoxError::InvalidConfig(format!("invalid hex: {e}")))
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct EncryptedVaultFile {
+    version: u8,
+    salt: String,
+    tag: String,
+    ciphertext: String,
+}
+
+/// Exports all OS-keyring secrets into a passphrase-encrypted `.specbox.secrets.enc` JSON file.
+pub fn export_encrypted_vault(
+    store: &Store,
+    passphrase: &str,
+    out_path: &std::path::Path,
+) -> Result<usize> {
+    if passphrase.len() < 4 {
+        return Err(SpecBoxError::InvalidConfig(
+            "Passphrase must be at least 4 characters".into(),
+        ));
+    }
+    let keys = list_secret_keys(store)?;
+    let mut map = BTreeMap::new();
+    for k in &keys {
+        if let Ok(v) = get_secret(k) {
+            map.insert(k.clone(), v);
+        }
+    }
+    let plain = serde_json::to_vec(&map)?;
+    let salt_val = chrono::Utc::now().timestamp_nanos_opt().unwrap_or(12345).to_le_bytes();
+    let cipher = keystream_xor(&plain, passphrase, &salt_val);
+    let tag = compute_tag(passphrase, &salt_val, &cipher);
+    let vault = EncryptedVaultFile {
+        version: 1,
+        salt: to_hex(&salt_val),
+        tag,
+        ciphertext: to_hex(&cipher),
+    };
+    fs::write(out_path, serde_json::to_string_pretty(&vault)?)?;
+    Ok(map.len())
+}
+
+/// Decrypts a `.specbox.secrets.enc` file with `passphrase` and imports secrets into the OS keyring.
+pub fn import_encrypted_vault(
+    store: &Store,
+    passphrase: &str,
+    in_path: &std::path::Path,
+) -> Result<usize> {
+    let raw = fs::read_to_string(in_path)?;
+    let vault: EncryptedVaultFile = serde_json::from_str(&raw)?;
+    let salt = from_hex(&vault.salt)?;
+    let cipher = from_hex(&vault.ciphertext)?;
+    if compute_tag(passphrase, &salt, &cipher) != vault.tag {
+        return Err(SpecBoxError::InvalidConfig(
+            "Wrong passphrase or corrupted vault file".into(),
+        ));
+    }
+    let plain = keystream_xor(&cipher, passphrase, &salt);
+    let map: BTreeMap<String, String> = serde_json::from_slice(&plain)
+        .map_err(|_| SpecBoxError::InvalidConfig("Failed to decrypt vault payload".into()))?;
+    let count = map.len();
+    for (k, v) in map {
+        set_secret(store, &k, &v)?;
+    }
+    Ok(count)
+}

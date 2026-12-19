@@ -599,3 +599,54 @@ fn test_profile_ab_compare_ci_gate_and_local_models() {
     let rep = discover_local_models();
     assert_eq!(rep.backends.len(), 3);
 }
+
+#[test]
+fn test_scanner_linter_scheduler_and_encrypted_vault() {
+    use specbox_core::{
+        export_encrypted_vault, import_encrypted_vault, lint_rules_and_skills, load_schedules,
+        run_schedule_now, save_schedule, scan_project, ScheduledJob,
+    };
+
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let store = Store::init(home.join(".specbox")).unwrap();
+    let proj = tmp.path().join("repo");
+    fs::create_dir_all(proj.join(".git")).unwrap();
+    fs::write(proj.join("Cargo.toml"), "[package]\nname=\"demo\"\n").unwrap();
+    fs::write(proj.join(".env.example"), "DATABASE_URL=postgres://localhost/db\nOPENAI_API_KEY=\n").unwrap();
+
+    // Scanner
+    let scan = scan_project(&proj);
+    assert!(scan.detected_stacks.contains(&"Rust".to_string()));
+    assert!(scan.env_keys_found.contains(&"DATABASE_URL".to_string()));
+    assert!(scan.recommended_mcps.contains(&"postgres".to_string()));
+
+    // Linter
+    store.upsert_rule("r1", "Always write clean Rust code.\n\nAlways write clean Rust code.\n").unwrap();
+    store.upsert_rule("r2", "# R2\nAlways write clean Rust code.").unwrap();
+    let lint = lint_rules_and_skills(&store).unwrap();
+    assert!(!lint.issues.is_empty());
+    assert!(lint.tokens_saved > 0);
+
+    // Scheduler
+    save_schedule(&store, ScheduledJob {
+        id: "j1".into(),
+        name: "Drift Check".into(),
+        action: "drift".into(),
+        target: None,
+        interval_mins: 60,
+        enabled: true,
+        last_run: None,
+        last_status: None,
+    }).unwrap();
+    assert_eq!(load_schedules(&store).unwrap().len(), 1);
+    let run_res = run_schedule_now(&store, &home, "j1").unwrap();
+    assert!(run_res.ok);
+
+    // Encrypted Vault (roundtrip on empty or populated store)
+    let vault_path = tmp.path().join(".specbox.secrets.enc");
+    let exported = export_encrypted_vault(&store, "pass1234", &vault_path).unwrap();
+    assert_eq!(exported, 0);
+    assert!(import_encrypted_vault(&store, "wrong", &vault_path).is_err());
+    assert_eq!(import_encrypted_vault(&store, "pass1234", &vault_path).unwrap(), 0);
+}

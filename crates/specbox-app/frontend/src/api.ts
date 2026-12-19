@@ -2,6 +2,7 @@ import type {
   AgentRunRequest,
   AgentRunResult,
   AgentStatus,
+  ArenaResult,
   AuditEntry,
   BackupStatus,
   CiGateReport,
@@ -15,16 +16,20 @@ import type {
   FileDiff,
   GuardrailsConfig,
   HookRule,
+  LintReport,
   LocalInferenceReport,
   McpServer,
   MemoryEntry,
   ProbeResult,
   Profile,
   ProfileComparison,
+  ProjectScanReport,
   RemoteRegistryItem,
   RuleEntry,
   SandboxActionResult,
   SandboxEnv,
+  ScheduleRunResult,
+  ScheduledJob,
   SdkEntry,
   SdkLanguage,
   SecurityFinding,
@@ -302,4 +307,17 @@ export const api = {
     invoke<ProfileComparison>("compare_profiles", { profileA, profileB }),
   runCiGate: (maxTokens: number | null, strictSecurity: boolean, withEvals: boolean) =>
     invoke<CiGateReport>("run_ci_gate", { maxTokens, strictSecurity, withEvals }),
+  scanProject: (workspace: string | null = null) =>
+    invoke<ProjectScanReport>("scan_project", { workspace }),
+  lintRulesAndSkills: () => invoke<LintReport>("lint_rules_and_skills"),
+  listSchedules: () => invoke<ScheduledJob[]>("list_schedules"),
+  saveSchedule: (job: ScheduledJob) => invoke<void>("save_schedule", { job }),
+  deleteSchedule: (id: string) => invoke<void>("delete_schedule", { id }),
+  runScheduleNow: (id: string) => invoke<ScheduleRunResult>("run_schedule_now", { id }),
+  exportEncryptedVault: (passphrase: string, path: string) =>
+    invoke<number>("export_encrypted_vault", { passphrase, path }),
+  importEncryptedVault: (passphrase: string, path: string) =>
+    invoke<number>("import_encrypted_vault", { passphrase, path }),
+  runAgentArena: (reqA: AgentRunRequest, reqB: AgentRunRequest) =>
+    invoke<ArenaResult>("run_agent_arena", { reqA, reqB }),
 };

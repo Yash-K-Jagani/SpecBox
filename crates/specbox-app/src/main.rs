@@ -9,17 +9,18 @@ use specbox_core::{
     compute_telemetry, detect_environments, detect_workspace_sdks,
     doctor, export_bundle, import_bundle, import_from_targets,
     inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, load_audit_log,
-    load_environments, load_evals, load_guardrails, load_hooks, load_sdks, load_tools_cache,
-    load_workflows, preview_sync_diffs, probe_mcp, pull_ollama_model, remove_eval, remove_hook,
-    remove_sandbox, remove_sdk, remove_secret, remove_workflow, rollback_snapshot,
-    run_eval_suite, run_sandbox_action, run_workflow_by_id, save_tools_cache_entry,
-    security_audit, set_secret, sync_all, upsert_sandbox, upsert_sdk, AgentRunRequest,
-    AgentRunResult, AgentStatus, AuditEntry, BackupStatus, CiGateReport, ContextBudgetReport,
-    CustomTarget, DriftItem, EnvDiscoveryReport, EnvKind, EvalCase, EvalResult, FileDiff,
-    GuardrailsConfig, HookRule, LocalInferenceReport, McpConfigFormat, McpServer, MemoryEntry,
-    MemoryScope, PortableBundle, ProbeResult, Profile, ProfileComparison, RemoteRegistryItem,
-    RuleEntry, SandboxActionResult, SandboxEnv, SdkEntry, SdkLanguage, SecurityFinding, SkillEntry,
-    SnapshotInfo, Store, TargetId, TelemetrySummary, ToolCallResult, ToolWorkflow,
+    load_environments, load_evals, load_guardrails, load_hooks, load_schedules, load_sdks,
+    load_tools_cache, load_workflows, preview_sync_diffs, probe_mcp, pull_ollama_model,
+    remove_eval, remove_hook, remove_sandbox, remove_schedule, remove_sdk, remove_secret,
+    remove_workflow, rollback_snapshot, run_eval_suite, run_sandbox_action, run_workflow_by_id,
+    save_tools_cache_entry, security_audit, set_secret, sync_all, upsert_sandbox, upsert_sdk,
+    AgentRunRequest, AgentRunResult, AgentStatus, ArenaResult, AuditEntry, BackupStatus,
+    CiGateReport, ContextBudgetReport, CustomTarget, DriftItem, EnvDiscoveryReport, EnvKind,
+    EvalCase, EvalResult, FileDiff, GuardrailsConfig, HookRule, LintReport, LocalInferenceReport,
+    McpConfigFormat, McpServer, MemoryEntry, MemoryScope, PortableBundle, ProbeResult, Profile,
+    ProfileComparison, ProjectScanReport, RemoteRegistryItem, RuleEntry, SandboxActionResult,
+    SandboxEnv, ScheduleRunResult, ScheduledJob, SdkEntry, SdkLanguage, SecurityFinding,
+    SkillEntry, SnapshotInfo, Store, TargetId, TelemetrySummary, ToolCallResult, ToolWorkflow,
     WorkflowRunResult,
 };
 
@@ -929,6 +930,56 @@ fn run_ci_gate(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn scan_project(workspace: Option<String>) -> Result<ProjectScanReport, String> {
+    let dir = workspace
+        .map(PathBuf::from)
+        .ok_or_else(|| "Select a workspace first".to_string())?;
+    Ok(specbox_core::scan_project(&dir))
+}
+
+#[tauri::command]
+fn lint_rules_and_skills() -> Result<LintReport, String> {
+    specbox_core::lint_rules_and_skills(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_schedules() -> Result<Vec<ScheduledJob>, String> {
+    load_schedules(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_schedule(job: ScheduledJob) -> Result<(), String> {
+    specbox_core::save_schedule(&open_store()?, job).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_schedule(id: String) -> Result<(), String> {
+    remove_schedule(&open_store()?, &id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn run_schedule_now(id: String) -> Result<ScheduleRunResult, String> {
+    specbox_core::run_schedule_now(&open_store()?, &home_dir()?, &id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_encrypted_vault(passphrase: String, path: String) -> Result<usize, String> {
+    specbox_core::export_encrypted_vault(&open_store()?, &passphrase, &PathBuf::from(path))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_encrypted_vault(passphrase: String, path: String) -> Result<usize, String> {
+    specbox_core::import_encrypted_vault(&open_store()?, &passphrase, &PathBuf::from(path))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn run_agent_arena(req_a: AgentRunRequest, req_b: AgentRunRequest) -> Result<ArenaResult, String> {
+    specbox_core::run_agent_arena(&open_store()?, &req_a, &req_b).map_err(|e| e.to_string())
+}
+
 fn main() {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
@@ -1072,6 +1123,15 @@ fn main() {
             run_agent_prompt,
             compare_profiles,
             run_ci_gate,
+            scan_project,
+            lint_rules_and_skills,
+            list_schedules,
+            save_schedule,
+            delete_schedule,
+            run_schedule_now,
+            export_encrypted_vault,
+            import_encrypted_vault,
+            run_agent_arena,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpecBox desktop app");

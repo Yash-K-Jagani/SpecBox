@@ -321,3 +321,26 @@ pub fn run_agent_prompt(store: &Store, req: &AgentRunRequest) -> Result<AgentRun
         duration_ms: start.elapsed().as_millis() as u64,
     })
 }
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ArenaResult {
+    pub a: AgentRunResult,
+    pub b: AgentRunResult,
+}
+
+/// Runs two model/provider requests concurrently on the same SpecBox context for side-by-side comparison.
+pub fn run_agent_arena(
+    store: &Store,
+    req_a: &AgentRunRequest,
+    req_b: &AgentRunRequest,
+) -> Result<ArenaResult> {
+    let (res_a, res_b) = std::thread::scope(|s| {
+        let ha = s.spawn(|| run_agent_prompt(store, req_a));
+        let hb = s.spawn(|| run_agent_prompt(store, req_b));
+        (ha.join().unwrap(), hb.join().unwrap())
+    });
+    Ok(ArenaResult {
+        a: res_a?,
+        b: res_b?,
+    })
+}

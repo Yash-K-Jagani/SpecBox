@@ -49,6 +49,7 @@ import { McpEditorDrawer } from "./components/McpEditorDrawer";
 import type {
   AgentRunResult,
   AgentStatus,
+  ArenaResult,
   AuditEntry,
   BackupStatus,
   CiGateReport,
@@ -63,16 +64,19 @@ import type {
   GuardrailsConfig,
   HookEvent,
   HookRule,
+  LintReport,
   LocalInferenceReport,
   McpServer,
   MemoryEntry,
   ProbeResult,
   Profile,
   ProfileComparison,
+  ProjectScanReport,
   RemoteRegistryItem,
   RuleEntry,
   SandboxActionResult,
   SandboxEnv,
+  ScheduledJob,
   SdkEntry,
   SdkLanguage,
   SecurityFinding,
@@ -250,6 +254,22 @@ export default function App() {
   const [ciStrict, setCiStrict] = useState(false);
   const [ciEvals, setCiEvals] = useState(false);
   const [ciReport, setCiReport] = useState<CiGateReport | null>(null);
+  const [scanReport, setScanReport] = useState<ProjectScanReport | null>(null);
+  const [lintReport, setLintReport] = useState<LintReport | null>(null);
+  const [schedules, setSchedules] = useState<ScheduledJob[]>([]);
+  const [schName, setSchName] = useState("");
+  const [schAction, setSchAction] = useState("eval");
+  const [schMins, setSchMins] = useState("60");
+  const [vaultPass, setVaultPass] = useState("");
+  const [vaultPath, setVaultPath] = useState(".specbox.secrets.enc");
+  const [arenaMode, setArenaMode] = useState(false);
+  const [arenaProviderB, setArenaProviderB] = useState("gemini");
+  const [arenaModelB, setArenaModelB] = useState("gemini-2.5-flash");
+  const [arenaSecretB, setArenaSecretB] = useState("GEMINI_API_KEY");
+  const [arenaResult, setArenaResult] = useState<ArenaResult | null>(null);
+  const [runnerHistory, setRunnerHistory] = useState<
+    { prompt: string; model: string; response: string; ms: number }[]
+  >([]);
 
   // Forms
   const [mcpName, setMcpName] = useState("");
@@ -368,6 +388,7 @@ export default function App() {
       api.listHooks().then(setHooks).catch(() => {});
       api.getTelemetry().then(setTelemetry).catch(() => {});
       api.discoverLocalModels().then(setLocalModels).catch(() => {});
+      api.listSchedules().then(setSchedules).catch(() => {});
     } catch (e) {
       notify(String(e), "app", "error");
     }
@@ -1076,6 +1097,132 @@ export default function App() {
                       </div>
                     )}
                   </div>
+
+                  <div className="t3-card rounded-xl p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-semibold text-zinc-200">
+                          Project Scanner & Smart Onboarding (`specbox scan`)
+                        </div>
+                        <div className="text-[11px] text-zinc-400">
+                          Detect stacks, `.env.example` keys, and recommended MCPs/Rules/Skills for the active workspace
+                        </div>
+                      </div>
+                      <button
+                        disabled={!activeWorkspace}
+                        onClick={async () => {
+                          const rep = await api.scanProject(activeWorkspace);
+                          setScanReport(rep);
+                          notify(`Scanned ${rep.detected_stacks.join(", ") || "workspace"}`, "scan", "ok");
+                        }}
+                        className="px-3 py-1 rounded-md bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 text-xs font-semibold cursor-pointer"
+                      >
+                        Scan Workspace
+                      </button>
+                    </div>
+                    {scanReport && (
+                      <div className="space-y-2 text-xs">
+                        <div className="flex flex-wrap gap-1.5">
+                          {scanReport.detected_stacks.map((s) => (
+                            <span key={s} className="px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 font-mono text-[11px]">
+                              {s}
+                            </span>
+                          ))}
+                          {scanReport.env_keys_found.map((k) => (
+                            <span key={k} className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 font-mono text-[11px]">
+                              env: {k}
+                            </span>
+                          ))}
+                        </div>
+                        <div className="text-[11px] text-zinc-400 font-mono">
+                          Recommended MCPs: {scanReport.recommended_mcps.join(", ")} · Rules: {scanReport.recommended_rules.join(", ")}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="t3-card rounded-xl p-4 space-y-3">
+                    <div className="text-xs font-semibold text-zinc-200">
+                      Scheduled Automations
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        value={schName}
+                        onChange={(e) => setSchName(e.target.value)}
+                        placeholder="Job name (e.g. Nightly Evals)"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs flex-1 min-w-40"
+                      />
+                      <select
+                        value={schAction}
+                        onChange={(e) => setSchAction(e.target.value)}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs"
+                      >
+                        <option value="eval">Run Evals</option>
+                        <option value="ci">Run CI Gate</option>
+                        <option value="drift">Check Drift</option>
+                        <option value="sync">Sync Agents</option>
+                      </select>
+                      <input
+                        value={schMins}
+                        onChange={(e) => setSchMins(e.target.value)}
+                        placeholder="Mins"
+                        className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs w-20 font-mono"
+                      />
+                      <button
+                        onClick={async () => {
+                          if (!schName.trim()) return;
+                          await api.saveSchedule({
+                            id: `sch-${Date.now()}`,
+                            name: schName.trim(),
+                            action: schAction,
+                            target: null,
+                            interval_mins: Number(schMins) || 60,
+                            enabled: true,
+                          });
+                          setSchName("");
+                          notify("Saved scheduled job", "schedule", "ok");
+                          refresh();
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#1c1c21] border border-[#2a2a32] text-xs cursor-pointer"
+                      >
+                        + Add Job
+                      </button>
+                    </div>
+                    {schedules.length > 0 && (
+                      <div className="space-y-1.5">
+                        {schedules.map((j) => (
+                          <div key={j.id} className="px-3 py-2 rounded-lg bg-[#0b0b0d] border border-[#222227] flex items-center justify-between text-xs">
+                            <div>
+                              <span className="font-semibold text-zinc-200">{j.name}</span>{" "}
+                              <span className="font-mono text-zinc-500">[{j.action} every {j.interval_mins}m]</span>
+                              {j.last_status && <span className="ml-2 text-zinc-400 font-mono">· {j.last_status}</span>}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                onClick={async () => {
+                                  const res = await api.runScheduleNow(j.id);
+                                  notify(res.detail, "schedule", res.ok ? "ok" : "warn");
+                                  refresh();
+                                }}
+                                className="px-2.5 py-0.5 rounded bg-zinc-100 text-zinc-950 text-[11px] font-semibold cursor-pointer"
+                              >
+                                Run Now
+                              </button>
+                              <button
+                                onClick={async () => {
+                                  await api.deleteSchedule(j.id);
+                                  refresh();
+                                }}
+                                className="text-rose-400 cursor-pointer"
+                              >
+                                ×
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1464,6 +1611,71 @@ export default function App() {
                         {pgRunning ? "Running..." : "Run tools/call"}
                       </button>
                     </div>
+                    {(() => {
+                      const schema = probes[pgMcp]?.tools.find((t) => t.name === pgTool)?.input_schema as
+                        | { properties?: Record<string, { type?: string; description?: string; enum?: string[] }>; required?: string[] }
+                        | undefined;
+                      const props = schema?.properties;
+                      if (!props || Object.keys(props).length === 0) return null;
+                      let currentObj: Record<string, unknown> = {};
+                      try {
+                        currentObj = JSON.parse(pgArgs || "{}") || {};
+                      } catch {
+                        currentObj = {};
+                      }
+                      const reqSet = new Set(schema?.required ?? []);
+                      return (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 p-3 rounded-lg bg-[#0b0b0d] border border-[#222227]">
+                          {Object.entries(props).map(([key, prop]) => {
+                            const val = currentObj[key];
+                            const setField = (nextVal: unknown) => {
+                              const updated = { ...currentObj, [key]: nextVal };
+                              setPgArgs(JSON.stringify(updated, null, 2));
+                            };
+                            return (
+                              <div key={key} className="space-y-1">
+                                <label className="text-[11px] font-mono text-zinc-300 flex items-center gap-1">
+                                  <span>{key}</span>
+                                  {reqSet.has(key) && <span className="text-rose-400">*</span>}
+                                  {prop.type && <span className="text-zinc-500">({prop.type})</span>}
+                                </label>
+                                {prop.enum ? (
+                                  <select
+                                    value={String(val ?? "")}
+                                    onChange={(e) => setField(e.target.value)}
+                                    className="w-full px-2 py-1 rounded bg-[#141418] border border-[#25252b] text-xs font-mono"
+                                  >
+                                    <option value="">Select...</option>
+                                    {prop.enum.map((opt) => (
+                                      <option key={opt} value={opt}>{opt}</option>
+                                    ))}
+                                  </select>
+                                ) : prop.type === "boolean" ? (
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(val)}
+                                    onChange={(e) => setField(e.target.checked)}
+                                  />
+                                ) : (
+                                  <input
+                                    value={val === undefined ? "" : String(val)}
+                                    onChange={(e) =>
+                                      setField(
+                                        prop.type === "number" || prop.type === "integer"
+                                          ? Number(e.target.value)
+                                          : e.target.value
+                                      )
+                                    }
+                                    placeholder={prop.description || key}
+                                    className="w-full px-2 py-1 rounded bg-[#141418] border border-[#25252b] text-xs font-mono"
+                                  />
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
                     <textarea
                       value={pgArgs}
                       onChange={(e) => setPgArgs(e.target.value)}
@@ -2761,7 +2973,39 @@ export default function App() {
                     >
                       <Layers className="w-3.5 h-3.5" /> Agent Matrix
                     </button>
+                    <button
+                      onClick={async () => {
+                        const rep = await api.lintRulesAndSkills();
+                        setLintReport(rep);
+                        notify(
+                          `Lint: ${rep.issues.length} issue(s), can save ~${rep.tokens_saved} tokens`,
+                          "lint",
+                          rep.issues.length === 0 ? "ok" : "warn"
+                        );
+                      }}
+                      className="px-3 py-1 rounded-md text-xs font-medium text-zinc-300 hover:bg-[#222228] cursor-pointer"
+                    >
+                      Lint & Compact
+                    </button>
                   </div>
+
+                  {lintReport && (
+                    <div className="p-3.5 rounded-xl t3-card space-y-2 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-zinc-200">
+                          Rule & Skill Linter ({lintReport.issues.length} issue(s))
+                        </span>
+                        <span className="font-mono text-emerald-400">
+                          {lintReport.original_tokens} → {lintReport.compacted_tokens} tokens (save ~{lintReport.tokens_saved})
+                        </span>
+                      </div>
+                      {lintReport.issues.map((iss, i) => (
+                        <div key={i} className="text-zinc-400 font-mono text-[11px]">
+                          [{iss.severity}] {iss.kind} '{iss.name}': {iss.message}
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   {ruleView === "matrix" ? (
                     <div className="overflow-x-auto rounded-xl t3-card">
@@ -3242,6 +3486,51 @@ export default function App() {
                     >
                       Save Secret
                     </button>
+                  </div>
+
+                  <div className="p-4 rounded-xl t3-card space-y-2.5">
+                    <div className="text-xs font-semibold text-zinc-200">
+                      Encrypted Team Secrets Vault (.specbox.secrets.enc)
+                    </div>
+                    <div className="text-[11px] text-zinc-400">
+                      Supports OS keyring (`${"{secret:KEY}"}`), env (`${"{env:VAR}"}`), 1Password (`${"{op:vault/item/field}"}`), Bitwarden (`${"{bw:item}"}`), and passphrase-encrypted vault files.
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        value={vaultPath}
+                        onChange={(e) => setVaultPath(e.target.value)}
+                        placeholder="Vault file path"
+                        className="px-3 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs font-mono flex-1 min-w-44"
+                      />
+                      <input
+                        type="password"
+                        value={vaultPass}
+                        onChange={(e) => setVaultPass(e.target.value)}
+                        placeholder="Passphrase (min 4 chars)"
+                        className="px-3 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs flex-1 min-w-40"
+                      />
+                      <button
+                        disabled={vaultPass.length < 4}
+                        onClick={async () => {
+                          const n = await api.exportEncryptedVault(vaultPass, vaultPath);
+                          notify(`Exported ${n} encrypted secret(s) to ${vaultPath}`, "vault", "ok");
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#1c1c21] border border-[#2a2a32] text-xs disabled:opacity-40 cursor-pointer"
+                      >
+                        Export Vault
+                      </button>
+                      <button
+                        disabled={vaultPass.length < 4}
+                        onClick={async () => {
+                          const n = await api.importEncryptedVault(vaultPass, vaultPath);
+                          notify(`Imported ${n} secret(s) from vault`, "vault", "ok");
+                          refresh();
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-zinc-100 text-zinc-950 text-xs font-semibold disabled:opacity-40 cursor-pointer"
+                      >
+                        Import Vault
+                      </button>
+                    </div>
                   </div>
                   <div className="space-y-2">
                     {secrets.map((k) => {
@@ -3725,13 +4014,21 @@ export default function App() {
                       placeholder="Ask your configured AI stack anything (active Rules + MCP tools are attached)..."
                       className="w-full px-3 py-2 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs text-zinc-200"
                     />
-                    <div className="flex justify-end">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="flex items-center gap-1.5 text-xs text-zinc-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={arenaMode}
+                          onChange={(e) => setArenaMode(e.target.checked)}
+                        />
+                        Multi-Model Arena (Compare 2 Models Side-by-Side)
+                      </label>
                       <button
                         disabled={runningAgent || !runPrompt.trim() || !runModel.trim()}
                         onClick={async () => {
                           setRunningAgent(true);
                           try {
-                            const res = await api.runAgentPrompt({
+                            const reqA = {
                               provider: runProvider,
                               model: runModel.trim(),
                               endpoint: null,
@@ -3739,8 +4036,28 @@ export default function App() {
                               prompt: runPrompt.trim(),
                               include_profile_context: true,
                               max_turns: 4,
-                            });
-                            setRunResult(res);
+                            };
+                            if (arenaMode) {
+                              const arena = await api.runAgentArena(reqA, {
+                                provider: arenaProviderB,
+                                model: arenaModelB.trim(),
+                                endpoint: null,
+                                api_key_secret: arenaSecretB.trim() || null,
+                                prompt: runPrompt.trim(),
+                                include_profile_context: true,
+                                max_turns: 4,
+                              });
+                              setArenaResult(arena);
+                              setRunResult(null);
+                            } else {
+                              const res = await api.runAgentPrompt(reqA);
+                              setRunResult(res);
+                              setArenaResult(null);
+                              setRunnerHistory((prev) => [
+                                { prompt: runPrompt.trim(), model: res.model, response: res.response, ms: res.duration_ms },
+                                ...prev.slice(0, 9),
+                              ]);
+                            }
                           } catch (e) {
                             notify(String(e), "runner", "error");
                           } finally {
@@ -3749,9 +4066,50 @@ export default function App() {
                         }}
                         className="px-4 py-1.5 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 text-xs font-semibold cursor-pointer"
                       >
-                        {runningAgent ? "Running..." : "Run Prompt"}
+                        {runningAgent ? "Running..." : arenaMode ? "Run Arena" : "Run Prompt"}
                       </button>
                     </div>
+                    {arenaMode && (
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2 pt-1">
+                        <select
+                          value={arenaProviderB}
+                          onChange={(e) => setArenaProviderB(e.target.value)}
+                          className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs"
+                        >
+                          <option value="ollama">Model B: Ollama</option>
+                          <option value="openai">Model B: OpenAI</option>
+                          <option value="anthropic">Model B: Anthropic</option>
+                          <option value="gemini">Model B: Gemini</option>
+                        </select>
+                        <input
+                          value={arenaModelB}
+                          onChange={(e) => setArenaModelB(e.target.value)}
+                          placeholder="Model B"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs font-mono"
+                        />
+                        <input
+                          value={arenaSecretB}
+                          onChange={(e) => setArenaSecretB(e.target.value)}
+                          placeholder="Model B Secret key"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs font-mono"
+                        />
+                      </div>
+                    )}
+                    {arenaResult && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {[arenaResult.a, arenaResult.b].map((side, i) => (
+                          <div key={i} className="p-3 rounded-lg bg-[#0b0b0d] border border-[#222227] space-y-1.5">
+                            <div className="flex items-center justify-between text-xs font-mono">
+                              <span className="text-zinc-200 font-semibold">{side.provider}: {side.model}</span>
+                              <span className="text-emerald-400">{side.duration_ms}ms</span>
+                            </div>
+                            <pre className="text-xs font-mono text-zinc-300 whitespace-pre-wrap max-h-64 overflow-y-auto">
+                              {side.response}
+                            </pre>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     {runResult && (
                       <div className="space-y-2">
                         {runResult.tool_calls_made.length > 0 && (
@@ -3762,6 +4120,17 @@ export default function App() {
                         <pre className="p-3 rounded-lg bg-[#0b0b0d] border border-[#222227] text-xs font-mono text-zinc-200 whitespace-pre-wrap max-h-72 overflow-y-auto">
                           {runResult.response}
                         </pre>
+                      </div>
+                    )}
+                    {runnerHistory.length > 0 && (
+                      <div className="pt-2 border-t border-[#222227] space-y-1.5">
+                        <div className="text-[11px] font-semibold text-zinc-400">Recent Runner History</div>
+                        {runnerHistory.map((h, i) => (
+                          <div key={i} className="px-2.5 py-1.5 rounded bg-[#0b0b0d] border border-[#222227] text-[11px] flex items-center justify-between gap-2">
+                            <span className="truncate text-zinc-300">{h.prompt}</span>
+                            <span className="font-mono text-zinc-500 shrink-0">{h.model} · {h.ms}ms</span>
+                          </div>
+                        ))}
                       </div>
                     )}
                   </div>

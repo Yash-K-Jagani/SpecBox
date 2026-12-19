@@ -15,19 +15,22 @@ use specbox_core::{
     analyze_context_budget, auto_switch_profile, backup_init, backup_pull, backup_push,
     backup_status, call_mcp_tool, check_drift, compare_profiles, compute_telemetry,
     detect_environments, detect_workspace_sdks, discover_local_models, doctor, export_bundle,
-    export_team_manifest, import_bundle, import_from_targets, import_team_manifest,
-    inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, load_audit_log,
-    load_environments, load_evals, load_guardrails, load_hooks, load_sdks, load_tools_cache,
+    export_encrypted_vault, export_team_manifest, import_bundle, import_encrypted_vault,
+    import_from_targets, import_team_manifest, inspect_agents, install_skill_from_git,
+    lint_rules_and_skills, list_secret_keys, list_snapshots, load_audit_log, load_environments,
+    load_evals, load_guardrails, load_hooks, load_schedules, load_sdks, load_tools_cache,
     load_workflows, preview_sync_diffs, probe_mcp, pull_ollama_model, remove_eval, remove_hook,
-    remove_sandbox, remove_sdk, remove_secret, remove_workflow, rollback_snapshot,
-    run_agent_prompt, run_ci_gate, run_eval_suite, run_sandbox_action, run_workflow_by_id,
-    save_eval, save_guardrails, save_hook, save_tools_cache_entry, save_workflow,
-    search_remote_registry, security_audit, set_secret, sync_all, upsert_sandbox, upsert_sdk,
-    AgentRunRequest, AgentRunResult, AuditEntry, CiGateReport, ContextBudgetReport, CustomTarget,
-    DriftItem, EnvKind, EvalCase, EvalResult, GuardrailsConfig, HookRule, LocalInferenceReport,
-    McpConfigFormat, McpServer, MemoryScope, PortableBundle, Profile, ProfileComparison,
-    RemoteRegistryItem, SandboxActionResult, SandboxEnv, SdkEntry, SdkLanguage, SecurityFinding,
-    Store, TargetId, TelemetrySummary, ToolCallResult, ToolWorkflow, WorkflowRunResult,
+    remove_sandbox, remove_schedule, remove_sdk, remove_secret, remove_workflow, rollback_snapshot,
+    run_agent_arena, run_agent_prompt, run_ci_gate, run_eval_suite, run_sandbox_action,
+    run_schedule_now, run_workflow_by_id, save_eval, save_guardrails, save_hook, save_schedule,
+    save_tools_cache_entry, save_workflow, scan_project, search_remote_registry, security_audit,
+    set_secret, sync_all, upsert_sandbox, upsert_sdk, AgentRunRequest, AgentRunResult, ArenaResult,
+    AuditEntry, CiGateReport, ContextBudgetReport, CustomTarget, DriftItem, EnvKind, EvalCase,
+    EvalResult, GuardrailsConfig, HookRule, LintReport, LocalInferenceReport, McpConfigFormat,
+    McpServer, MemoryScope, PortableBundle, Profile, ProfileComparison, ProjectScanReport,
+    RemoteRegistryItem, SandboxActionResult, SandboxEnv, ScheduleRunResult, ScheduledJob, SdkEntry,
+    SdkLanguage, SecurityFinding, Store, TargetId, TelemetrySummary, ToolCallResult, ToolWorkflow,
+    WorkflowRunResult,
 };
 
 static FRONTEND_DIST: Dir = include_dir!("$CARGO_MANIFEST_DIR/../specbox-app/frontend/dist");
@@ -161,6 +164,15 @@ pub async fn run_server(root: Option<PathBuf>, port: u16) -> anyhow::Result<()> 
         .route("/api/run_agent_prompt", post(api_run_agent_prompt))
         .route("/api/compare_profiles", post(api_compare_profiles))
         .route("/api/run_ci_gate", post(api_run_ci_gate))
+        .route("/api/scan_project", post(api_scan_project))
+        .route("/api/lint_rules_and_skills", post(api_lint_rules_and_skills))
+        .route("/api/list_schedules", post(api_list_schedules))
+        .route("/api/save_schedule", post(api_save_schedule))
+        .route("/api/delete_schedule", post(api_delete_schedule))
+        .route("/api/run_schedule_now", post(api_run_schedule_now))
+        .route("/api/export_encrypted_vault", post(api_export_encrypted_vault))
+        .route("/api/import_encrypted_vault", post(api_import_encrypted_vault))
+        .route("/api/run_agent_arena", post(api_run_agent_arena))
         .route("/", get(serve_index))
         .route("/{*path}", get(serve_static))
         .with_state(state);
@@ -919,4 +931,46 @@ struct CiGateReq {
 }
 async fn api_run_ci_gate(State(s): State<Arc<AppState>>, Json(r): Json<CiGateReq>) -> Result<Json<CiGateReport>, (StatusCode, String)> {
     Ok(Json(run_ci_gate(&s.open_store()?, None, r.max_tokens, r.strict_security, r.with_evals).map_err(err500)?))
+}
+
+async fn api_scan_project(Json(r): Json<WorkspaceReq>) -> Result<Json<ProjectScanReport>, (StatusCode, String)> {
+    let dir = r.workspace.map(PathBuf::from).ok_or((StatusCode::BAD_REQUEST, "Select a workspace first".to_string()))?;
+    Ok(Json(scan_project(&dir)))
+}
+
+async fn api_lint_rules_and_skills(State(s): State<Arc<AppState>>) -> Result<Json<LintReport>, (StatusCode, String)> {
+    Ok(Json(lint_rules_and_skills(&s.open_store()?).map_err(err500)?))
+}
+
+async fn api_list_schedules(State(s): State<Arc<AppState>>) -> Result<Json<Vec<ScheduledJob>>, (StatusCode, String)> {
+    Ok(Json(load_schedules(&s.open_store()?).map_err(err500)?))
+}
+#[derive(Deserialize)]
+struct SaveScheduleReq { job: ScheduledJob }
+async fn api_save_schedule(State(s): State<Arc<AppState>>, Json(r): Json<SaveScheduleReq>) -> Result<Json<()>, (StatusCode, String)> {
+    save_schedule(&s.open_store()?, r.job).map_err(err500)?;
+    Ok(Json(()))
+}
+async fn api_delete_schedule(State(s): State<Arc<AppState>>, Json(r): Json<IdReq>) -> Result<Json<()>, (StatusCode, String)> {
+    remove_schedule(&s.open_store()?, &r.id).map_err(err500)?;
+    Ok(Json(()))
+}
+async fn api_run_schedule_now(State(s): State<Arc<AppState>>, Json(r): Json<IdReq>) -> Result<Json<ScheduleRunResult>, (StatusCode, String)> {
+    Ok(Json(run_schedule_now(&s.open_store()?, &s.home_dir()?, &r.id).map_err(err500)?))
+}
+
+#[derive(Deserialize)]
+struct VaultReq { passphrase: String, path: String }
+async fn api_export_encrypted_vault(State(s): State<Arc<AppState>>, Json(r): Json<VaultReq>) -> Result<Json<usize>, (StatusCode, String)> {
+    Ok(Json(export_encrypted_vault(&s.open_store()?, &r.passphrase, &PathBuf::from(r.path)).map_err(err500)?))
+}
+async fn api_import_encrypted_vault(State(s): State<Arc<AppState>>, Json(r): Json<VaultReq>) -> Result<Json<usize>, (StatusCode, String)> {
+    Ok(Json(import_encrypted_vault(&s.open_store()?, &r.passphrase, &PathBuf::from(r.path)).map_err(err500)?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ArenaReq { req_a: AgentRunRequest, req_b: AgentRunRequest }
+async fn api_run_agent_arena(State(s): State<Arc<AppState>>, Json(r): Json<ArenaReq>) -> Result<Json<ArenaResult>, (StatusCode, String)> {
+    Ok(Json(run_agent_arena(&s.open_store()?, &r.req_a, &r.req_b).map_err(err500)?))
 }

@@ -11,13 +11,15 @@ use specbox_core::{
     analyze_context_budget, auto_switch_profile, backup_init, backup_pull, backup_push,
     build_full_context, call_mcp_tool, check_drift, compare_profiles, compute_telemetry,
     detect_environments, detect_workspace_sdks, discover_local_models, doctor, export_bundle,
-    export_team_manifest, import_bundle, import_from_targets, import_team_manifest,
-    install_skill_from_git, list_secret_keys, list_snapshots, load_audit_log, load_environments,
-    load_sdks, probe_all_mcps, pull_ollama_model, remove_sandbox, remove_sdk, remove_secret,
+    export_encrypted_vault, export_team_manifest, import_bundle, import_encrypted_vault,
+    import_from_targets, import_team_manifest, install_skill_from_git, lint_rules_and_skills,
+    list_secret_keys, list_snapshots, load_audit_log, load_environments, load_sdks,
+    probe_all_mcps, pull_ollama_model, remove_sandbox, remove_sdk, remove_secret,
     rollback_snapshot, run_agent_prompt, run_ci_gate, run_eval_suite, run_sandbox_action,
-    run_workflow_by_id, search_remote_registry, security_audit, serve_mcp_proxy, serve_mcp_stdio,
-    set_secret, sync_all, upsert_sandbox, upsert_sdk, AgentRunRequest, EnvKind, McpServer,
-    MemoryScope, PortableBundle, Profile, SandboxEnv, SdkEntry, SdkLanguage, Store, TargetId,
+    run_workflow_by_id, scan_project, search_remote_registry, security_audit, serve_mcp_proxy,
+    serve_mcp_stdio, set_secret, sync_all, upsert_sandbox, upsert_sdk, AgentRunRequest, EnvKind,
+    McpServer, MemoryScope, PortableBundle, Profile, SandboxEnv, SdkEntry, SdkLanguage, Store,
+    TargetId,
 };
 
 #[derive(Parser)]
@@ -224,6 +226,20 @@ enum Commands {
         evals: bool,
         #[arg(long)]
         sarif: bool,
+    },
+    /// Scan a project directory and recommend MCPs, Rules, Skills, and SDKs
+    Scan {
+        #[arg(long)]
+        project: Option<PathBuf>,
+    },
+    /// Lint all enabled Rules and Skills for duplicates, missing frontmatter, and token savings
+    Lint,
+    /// Export or import a passphrase-encrypted secrets vault (`.specbox.secrets.enc`)
+    Vault {
+        action: String,
+        file: PathBuf,
+        #[arg(long)]
+        passphrase: String,
     },
 }
 
@@ -1379,6 +1395,41 @@ fn main() -> Result<()> {
             }
             if !rep.passed {
                 std::process::exit(1);
+            }
+        }
+        Commands::Scan { project } => {
+            let proj = project.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+            let rep = scan_project(&proj);
+            println!("Scanned {}", rep.project_dir);
+            println!("  Stacks: {:?}", rep.detected_stacks);
+            println!("  Env keys: {:?}", rep.env_keys_found);
+            println!("  Recommended MCPs: {:?}", rep.recommended_mcps);
+            println!("  Recommended Rules: {:?}", rep.recommended_rules);
+            println!("  Recommended Skills: {:?}", rep.recommended_skills);
+        }
+        Commands::Lint => {
+            let store = resolve_store(cli.root, false)?;
+            let rep = lint_rules_and_skills(&store)?;
+            println!(
+                "Lint: {} issue(s) | {} -> {} tokens (save ~{})",
+                rep.issues.len(), rep.original_tokens, rep.compacted_tokens, rep.tokens_saved
+            );
+            for i in rep.issues {
+                println!("  [{}] {} ({}): {}", i.severity, i.name, i.kind, i.message);
+            }
+        }
+        Commands::Vault { action, file, passphrase } => {
+            let store = resolve_store(cli.root, false)?;
+            match action.as_str() {
+                "export" => {
+                    let n = export_encrypted_vault(&store, &passphrase, &file)?;
+                    println!("{} Exported {} encrypted secret(s) to {}", "✓".green(), n, file.display());
+                }
+                "import" => {
+                    let n = import_encrypted_vault(&store, &passphrase, &file)?;
+                    println!("{} Imported {} secret(s) from {}", "✓".green(), n, file.display());
+                }
+                _ => anyhow::bail!("Unknown vault action '{action}'. Use 'export' or 'import'."),
             }
         }
     }

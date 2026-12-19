@@ -8,12 +8,15 @@ pub mod error;
 pub mod evals;
 pub mod guardrails;
 pub mod hooks;
+pub mod linter;
 pub mod local_models;
 pub mod mcp_server;
 pub mod models;
 pub mod probe;
 pub mod proxy;
 pub mod registry;
+pub mod scanner;
+pub mod scheduler;
 pub mod sdks;
 pub mod secrets;
 pub mod security;
@@ -26,7 +29,13 @@ pub use backup::{
     backup_init, backup_pull, backup_push, backup_status, export_bundle, import_bundle,
     install_skill_from_git, BackupStatus, PortableBundle,
 };
-pub use agent_runner::{run_agent_prompt, AgentRunRequest, AgentRunResult};
+pub use agent_runner::{run_agent_arena, run_agent_prompt, AgentRunRequest, AgentRunResult, ArenaResult};
+pub use linter::{lint_rules_and_skills, LintIssue, LintReport};
+pub use scanner::{scan_project, ProjectScanReport};
+pub use scheduler::{
+    load_schedules, remove_schedule, run_schedule_now, save_schedule, ScheduleRunResult,
+    ScheduledJob,
+};
 pub use budget::{analyze_context_budget, compare_profiles, BudgetItem, ContextBudgetReport, ProfileComparison};
 pub use ci::{run_ci_gate, CiCheck, CiGateReport};
 pub use local_models::{discover_local_models, pull_ollama_model, LocalBackendStatus, LocalInferenceReport, LocalModelInfo};
@@ -61,7 +70,10 @@ pub use models::{
 };
 pub use probe::{load_tools_cache, probe_all_mcps, probe_mcp, save_tools_cache_entry, McpToolInfo, ProbeResult};
 pub use sdks::{detect_workspace_sdks, load_sdks, remove_sdk, upsert_sdk, SdkEntry, SdkLanguage, SdkStore};
-pub use secrets::{get_secret, list_secret_keys, remove_secret, resolve_mcp_secrets, set_secret};
+pub use secrets::{
+    export_encrypted_vault, get_secret, import_encrypted_vault, list_secret_keys, remove_secret,
+    resolve_mcp_secrets, set_secret,
+};
 pub use security::{mask_mcp_secrets, security_audit, validate_safe_name, SecurityFinding};
 pub use store::Store;
 pub use sync::{

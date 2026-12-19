@@ -108,6 +108,7 @@ export interface McpServer {
 export interface McpToolInfo {
   name: string;
   description?: string | null;
+  input_schema?: Record<string, unknown> | null;
 }
 
 export interface ProbeResult {
@@ -415,4 +416,54 @@ export interface CiGateReport {
   evals_total: number;
   checks: CiCheck[];
   sarif: unknown;
+}
+
+export interface ProjectScanReport {
+  project_dir: string;
+  detected_stacks: string[];
+  env_keys_found: string[];
+  has_dockerfile: boolean;
+  has_git: boolean;
+  detected_sdks: SdkEntry[];
+  recommended_mcps: string[];
+  recommended_rules: string[];
+  recommended_skills: string[];
+}
+
+export interface LintIssue {
+  severity: string;
+  kind: string;
+  name: string;
+  message: string;
+}
+
+export interface LintReport {
+  issues: LintIssue[];
+  original_tokens: number;
+  compacted_tokens: number;
+  tokens_saved: number;
+  compacted_rules_preview: string;
+}
+
+export interface ScheduledJob {
+  id: string;
+  name: string;
+  action: string;
+  target?: string | null;
+  interval_mins: number;
+  enabled: boolean;
+  last_run?: string | null;
+  last_status?: string | null;
+}
+
+export interface ScheduleRunResult {
+  id: string;
+  ok: boolean;
+  detail: string;
+  ran_at: string;
+}
+
+export interface ArenaResult {
+  a: AgentRunResult;
+  b: AgentRunResult;
 }
