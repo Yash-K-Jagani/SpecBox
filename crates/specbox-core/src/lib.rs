@@ -1,11 +1,14 @@
 pub mod adapters;
+pub mod agent_runner;
 pub mod backup;
 pub mod budget;
+pub mod ci;
 pub mod environments;
 pub mod error;
 pub mod evals;
 pub mod guardrails;
 pub mod hooks;
+pub mod local_models;
 pub mod mcp_server;
 pub mod models;
 pub mod probe;
@@ -23,7 +26,10 @@ pub use backup::{
     backup_init, backup_pull, backup_push, backup_status, export_bundle, import_bundle,
     install_skill_from_git, BackupStatus, PortableBundle,
 };
-pub use budget::{analyze_context_budget, BudgetItem, ContextBudgetReport};
+pub use agent_runner::{run_agent_prompt, AgentRunRequest, AgentRunResult};
+pub use budget::{analyze_context_budget, compare_profiles, BudgetItem, ContextBudgetReport, ProfileComparison};
+pub use ci::{run_ci_gate, CiCheck, CiGateReport};
+pub use local_models::{discover_local_models, pull_ollama_model, LocalBackendStatus, LocalInferenceReport, LocalModelInfo};
 pub use environments::{
     detect_environments, load_environments, remove_sandbox, run_sandbox_action, upsert_sandbox,
     DetectedRuntime, EnvDiscoveryReport, EnvKind, EnvironmentStore, SandboxActionResult,

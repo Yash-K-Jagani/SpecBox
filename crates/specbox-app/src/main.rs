@@ -5,20 +5,22 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use specbox_core::{
-    analyze_context_budget, backup_init, backup_pull, backup_push, backup_status,
-    check_drift, compute_telemetry, detect_environments, detect_workspace_sdks, doctor,
-    export_bundle, import_bundle, import_from_targets, inspect_agents, install_skill_from_git,
-    list_secret_keys, list_snapshots, load_audit_log, load_environments, load_evals,
-    load_guardrails, load_hooks, load_sdks, load_tools_cache, load_workflows, preview_sync_diffs,
-    probe_mcp, remove_eval, remove_hook, remove_sandbox, remove_sdk, remove_secret,
-    remove_workflow, rollback_snapshot, run_eval_suite, run_sandbox_action, run_workflow_by_id,
-    save_tools_cache_entry, security_audit, set_secret, sync_all, upsert_sandbox, upsert_sdk,
-    AgentStatus, AuditEntry, BackupStatus, ContextBudgetReport, CustomTarget, DriftItem,
-    EnvDiscoveryReport, EnvKind, EvalCase, EvalResult, FileDiff, GuardrailsConfig, HookRule,
-    McpConfigFormat, McpServer, MemoryEntry, MemoryScope, PortableBundle, ProbeResult, Profile,
-    RemoteRegistryItem, RuleEntry, SandboxActionResult, SandboxEnv, SdkEntry, SdkLanguage,
-    SecurityFinding, SkillEntry, SnapshotInfo, Store, TargetId, TelemetrySummary, ToolCallResult,
-    ToolWorkflow, WorkflowRunResult,
+    analyze_context_budget, backup_init, backup_pull, backup_push, backup_status, check_drift,
+    compute_telemetry, detect_environments, detect_workspace_sdks,
+    doctor, export_bundle, import_bundle, import_from_targets,
+    inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, load_audit_log,
+    load_environments, load_evals, load_guardrails, load_hooks, load_sdks, load_tools_cache,
+    load_workflows, preview_sync_diffs, probe_mcp, pull_ollama_model, remove_eval, remove_hook,
+    remove_sandbox, remove_sdk, remove_secret, remove_workflow, rollback_snapshot,
+    run_eval_suite, run_sandbox_action, run_workflow_by_id, save_tools_cache_entry,
+    security_audit, set_secret, sync_all, upsert_sandbox, upsert_sdk, AgentRunRequest,
+    AgentRunResult, AgentStatus, AuditEntry, BackupStatus, CiGateReport, ContextBudgetReport,
+    CustomTarget, DriftItem, EnvDiscoveryReport, EnvKind, EvalCase, EvalResult, FileDiff,
+    GuardrailsConfig, HookRule, LocalInferenceReport, McpConfigFormat, McpServer, MemoryEntry,
+    MemoryScope, PortableBundle, ProbeResult, Profile, ProfileComparison, RemoteRegistryItem,
+    RuleEntry, SandboxActionResult, SandboxEnv, SdkEntry, SdkLanguage, SecurityFinding, SkillEntry,
+    SnapshotInfo, Store, TargetId, TelemetrySummary, ToolCallResult, ToolWorkflow,
+    WorkflowRunResult,
 };
 
 #[derive(Serialize)]
@@ -897,6 +899,36 @@ fn get_telemetry() -> Result<TelemetrySummary, String> {
     compute_telemetry(&open_store()?).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn discover_local_models() -> LocalInferenceReport {
+    specbox_core::discover_local_models()
+}
+
+#[tauri::command]
+fn pull_local_model(model: String) -> Result<String, String> {
+    pull_ollama_model(&model).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn run_agent_prompt(req: AgentRunRequest) -> Result<AgentRunResult, String> {
+    specbox_core::run_agent_prompt(&open_store()?, &req).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn compare_profiles(profile_a: String, profile_b: String) -> Result<ProfileComparison, String> {
+    specbox_core::compare_profiles(&open_store()?, &profile_a, &profile_b).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn run_ci_gate(
+    max_tokens: Option<usize>,
+    strict_security: bool,
+    with_evals: bool,
+) -> Result<CiGateReport, String> {
+    specbox_core::run_ci_gate(&open_store()?, None, max_tokens, strict_security, with_evals)
+        .map_err(|e| e.to_string())
+}
+
 fn main() {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
@@ -906,8 +938,10 @@ fn main() {
         .setup(|app| {
             let show = MenuItem::with_id(app, "show", "Show SpecBox", true, None::<&str>)?;
             let sync_item = MenuItem::with_id(app, "sync", "Sync All Agents", true, None::<&str>)?;
+            let default_prof = MenuItem::with_id(app, "prof_default", "Profile: default", true, None::<&str>)?;
+            let audit_item = MenuItem::with_id(app, "audit", "Run Security Audit", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &sync_item, &quit])?;
+            let menu = Menu::with_items(app, &[&show, &sync_item, &default_prof, &audit_item, &quit])?;
 
             let mut builder = TrayIconBuilder::new()
                 .menu(&menu)
@@ -921,6 +955,13 @@ fn main() {
                     }
                     "sync" => {
                         let _ = sync_now(false, None);
+                    }
+                    "prof_default" => {
+                        let _ = set_active_profile("default".to_string());
+                        let _ = sync_now(false, None);
+                    }
+                    "audit" => {
+                        let _ = run_security_audit();
                     }
                     "quit" => {
                         app.exit(0);
@@ -1026,6 +1067,11 @@ fn main() {
             delete_hook,
             auto_switch_profile,
             get_telemetry,
+            discover_local_models,
+            pull_local_model,
+            run_agent_prompt,
+            compare_profiles,
+            run_ci_gate,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpecBox desktop app");

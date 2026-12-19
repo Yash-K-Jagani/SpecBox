@@ -241,12 +241,219 @@ pub fn call_mcp_tool(
     })
 }
 
+struct WarmWorker {
+    child: std::process::Child,
+    stdin: std::process::ChildStdin,
+    rx: mpsc::Receiver<String>,
+    next_id: i64,
+}
+
+impl WarmWorker {
+    fn spawn_and_init(cmd: &str, args: &[String], env: &BTreeMap<String, String>) -> Result<Self> {
+        let mut child = Command::new(cmd)
+            .args(args)
+            .envs(env)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| SpecBoxError::Io(io::Error::new(io::ErrorKind::Other, format!("spawn `{cmd}`: {e}"))))?;
+
+        let mut stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| SpecBoxError::InvalidConfig("failed to take child stdin".into()))?;
+        let stdout = child.stdout.take();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            if let Some(out) = stdout {
+                for line in BufReader::new(out).lines().map_while(|l| l.ok()) {
+                    if !line.trim().is_empty() && tx.send(line).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+
+        let init_req = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": { "name": "specbox-proxy-warm", "version": "0.5.0" }
+            }
+        });
+        let initialized = json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        });
+        writeln!(stdin, "{init_req}")?;
+        writeln!(stdin, "{initialized}")?;
+        stdin.flush()?;
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            let Ok(line) = rx.recv_timeout(rem) else {
+                break;
+            };
+            if let Ok(val) = serde_json::from_str::<Value>(&line) {
+                if val.get("id").and_then(|v| v.as_i64()) == Some(1) {
+                    break;
+                }
+            }
+        }
+
+        Ok(Self {
+            child,
+            stdin,
+            rx,
+            next_id: 2,
+        })
+    }
+
+    fn is_alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    fn call_tool(&mut self, tool_name: &str, arguments: &Value) -> Result<(bool, Value, String, String)> {
+        let req_id = self.next_id;
+        self.next_id += 1;
+        let call_req = json!({
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "method": "tools/call",
+            "params": {
+                "name": tool_name,
+                "arguments": if arguments.is_null() { json!({}) } else { arguments.clone() }
+            }
+        });
+        writeln!(self.stdin, "{call_req}")?;
+        self.stdin.flush()?;
+
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while Instant::now() < deadline {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            let Ok(line) = self.rx.recv_timeout(rem) else {
+                break;
+            };
+            if let Ok(val) = serde_json::from_str::<Value>(&line) {
+                if val.get("id").and_then(|v| v.as_i64()) == Some(req_id) {
+                    if let Some(res) = val.get("result") {
+                        let is_err = res.get("isError").and_then(|v| v.as_bool()).unwrap_or(false);
+                        let raw = serde_json::to_string_pretty(res).unwrap_or_default();
+                        return Ok((!is_err, res.clone(), raw, if is_err { "tool-error" } else { "ok" }.to_string()));
+                    } else if let Some(err) = val.get("error") {
+                        let raw = serde_json::to_string_pretty(err).unwrap_or_default();
+                        return Ok((false, err.clone(), raw, "rpc-error".to_string()));
+                    }
+                }
+            }
+        }
+        Ok((false, json!({"error": "timeout"}), "Timed out waiting for tools/call (12s)".to_string(), "timeout".to_string()))
+    }
+}
+
+impl Drop for WarmWorker {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn call_via_warm_pool(
+    pool: &mut BTreeMap<String, WarmWorker>,
+    store: &Store,
+    mcp_name: &str,
+    tool_name: &str,
+    arguments: Value,
+) -> Result<ToolCallResult> {
+    let start = Instant::now();
+    let decision = evaluate_tool_policy(store, mcp_name, tool_name, &arguments)?;
+    if decision.action == ToolPolicyAction::Deny {
+        let _ = append_audit_log(
+            store,
+            &make_audit_entry("proxy", mcp_name, tool_name, "denied", 0, &decision.reason),
+        );
+        let _ = run_hooks(
+            store,
+            HookEvent::GuardrailDeny,
+            &[("SPECBOX_MCP", mcp_name), ("SPECBOX_TOOL", tool_name)],
+        );
+        return Ok(ToolCallResult {
+            ok: false,
+            mcp: mcp_name.to_string(),
+            tool: tool_name.to_string(),
+            duration_ms: 0,
+            content: json!({ "error": decision.reason }),
+            raw_text: decision.reason,
+            stderr: String::new(),
+            policy_status: "denied".to_string(),
+        });
+    }
+
+    let mcps = store.load_mcps()?;
+    let raw_srv = mcps
+        .servers
+        .get(mcp_name)
+        .ok_or_else(|| SpecBoxError::NotFound(format!("MCP server '{mcp_name}'")))?;
+    let srv = resolve_mcp_secrets(raw_srv);
+    if srv.command.is_none() {
+        return call_mcp_tool(store, mcp_name, tool_name, arguments, "proxy");
+    }
+    let cmd = srv.command.as_deref().unwrap_or("");
+    let needs_spawn = match pool.get_mut(mcp_name) {
+        Some(w) => !w.is_alive(),
+        None => true,
+    };
+    if needs_spawn {
+        pool.insert(
+            mcp_name.to_string(),
+            WarmWorker::spawn_and_init(cmd, &srv.args, &srv.env)?,
+        );
+    }
+
+    let worker = pool.get_mut(mcp_name).unwrap();
+    let (ok, content, raw, status) = worker.call_tool(tool_name, &arguments)?;
+    let duration_ms = start.elapsed().as_millis() as u64;
+    let gr = load_guardrails(store)?;
+    let raw_text = if gr.redact_secrets {
+        redact_sensitive_output(store, &raw)
+    } else {
+        raw
+    };
+    let _ = append_audit_log(
+        store,
+        &make_audit_entry(
+            "proxy",
+            mcp_name,
+            tool_name,
+            &status,
+            duration_ms,
+            raw_text.chars().take(180).collect::<String>(),
+        ),
+    );
+    Ok(ToolCallResult {
+        ok,
+        mcp: mcp_name.to_string(),
+        tool: tool_name.to_string(),
+        duration_ms,
+        content,
+        raw_text,
+        stderr: String::new(),
+        policy_status: "allowed".to_string(),
+    })
+}
+
 /// Runs SpecBox as a Unified MCP Gateway (`specbox proxy`) over stdio JSON-RPC 2.0.
-/// Aggregates SpecBox built-in introspection tools + all enabled MCP tools in the active profile,
-/// enforcing disabled_tools, guardrails, secret injection, secret redaction, and audit logging.
+/// Keeps a warm stdio worker pool for fast repeated tool calls, aggregates SpecBox built-in
+/// introspection tools + enabled MCP tools + workflows, and enforces guardrails & audit logging.
 pub fn serve_mcp_proxy(store: &Store, home_dir: &Path, project_dir: Option<&Path>) -> Result<()> {
     let stdin = io::stdin();
     let mut stdout = io::stdout();
+    let mut warm_pool: BTreeMap<String, WarmWorker> = BTreeMap::new();
 
     for line in stdin.lock().lines() {
         let line = line?;
@@ -326,7 +533,7 @@ pub fn serve_mcp_proxy(store: &Store, home_dir: &Path, project_dir: Option<&Path
                         }),
                     }
                 } else if let Some((mcp, tool)) = tool_name.split_once("__") {
-                    match call_mcp_tool(store, mcp, tool, args, "proxy") {
+                    match call_via_warm_pool(&mut warm_pool, store, mcp, tool, args) {
                         Ok(res) => json!({
                             "jsonrpc": "2.0",
                             "id": id,

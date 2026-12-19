@@ -142,3 +142,62 @@ pub fn analyze_context_budget(
         recommendations,
     })
 }
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProfileComparison {
+    pub profile_a: String,
+    pub profile_b: String,
+    pub tokens_a: usize,
+    pub tokens_b: usize,
+    pub token_delta: isize,
+    pub mcps_only_in_a: Vec<String>,
+    pub mcps_only_in_b: Vec<String>,
+    pub skills_only_in_a: Vec<String>,
+    pub skills_only_in_b: Vec<String>,
+    pub rules_only_in_a: Vec<String>,
+    pub rules_only_in_b: Vec<String>,
+}
+
+/// Compares two SpecBox profiles side-by-side without mutating active config.
+pub fn compare_profiles(
+    store: &Store,
+    profile_a: &str,
+    profile_b: &str,
+) -> Result<ProfileComparison> {
+    let mut cfg = store.load_config()?;
+    let orig = cfg.active_profile.clone();
+
+    cfg.active_profile = profile_a.to_string();
+    store.save_config(&cfg)?;
+    let bundle_a = store.resolve_bundle(None)?;
+    let budget_a = analyze_context_budget(store, None)?;
+
+    cfg.active_profile = profile_b.to_string();
+    store.save_config(&cfg)?;
+    let bundle_b = store.resolve_bundle(None)?;
+    let budget_b = analyze_context_budget(store, None)?;
+
+    cfg.active_profile = orig;
+    store.save_config(&cfg)?;
+
+    let mcps_a: Vec<String> = bundle_a.mcps.keys().cloned().collect();
+    let mcps_b: Vec<String> = bundle_b.mcps.keys().cloned().collect();
+    let skills_a: Vec<String> = bundle_a.skills.iter().map(|s| s.name.clone()).collect();
+    let skills_b: Vec<String> = bundle_b.skills.iter().map(|s| s.name.clone()).collect();
+    let rules_a: Vec<String> = bundle_a.rules.iter().map(|r| r.name.clone()).collect();
+    let rules_b: Vec<String> = bundle_b.rules.iter().map(|r| r.name.clone()).collect();
+
+    Ok(ProfileComparison {
+        profile_a: profile_a.to_string(),
+        profile_b: profile_b.to_string(),
+        tokens_a: budget_a.total_tokens,
+        tokens_b: budget_b.total_tokens,
+        token_delta: budget_b.total_tokens as isize - budget_a.total_tokens as isize,
+        mcps_only_in_a: mcps_a.iter().filter(|x| !mcps_b.contains(x)).cloned().collect(),
+        mcps_only_in_b: mcps_b.iter().filter(|x| !mcps_a.contains(x)).cloned().collect(),
+        skills_only_in_a: skills_a.iter().filter(|x| !skills_b.contains(x)).cloned().collect(),
+        skills_only_in_b: skills_b.iter().filter(|x| !skills_a.contains(x)).cloned().collect(),
+        rules_only_in_a: rules_a.iter().filter(|x| !rules_b.contains(x)).cloned().collect(),
+        rules_only_in_b: rules_b.iter().filter(|x| !rules_a.contains(x)).cloned().collect(),
+    })
+}

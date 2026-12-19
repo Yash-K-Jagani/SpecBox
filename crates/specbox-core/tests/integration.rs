@@ -562,3 +562,40 @@ fn test_evals_workflows_hooks_telemetry_and_secret_backends() {
     assert_eq!(tel.ok_count, 1);
     assert_eq!(tel.denied_count, 1);
 }
+
+#[test]
+fn test_profile_ab_compare_ci_gate_and_local_models() {
+    use specbox_core::{compare_profiles, discover_local_models, run_ci_gate, Profile};
+
+    let tmp = TempDir::new().unwrap();
+    let store = Store::init(tmp.path().join("s")).unwrap();
+    store.upsert_rule("r1", "Rule one content.").unwrap();
+    store.upsert_rule("r2", "Rule two longer content for delta testing.").unwrap();
+    store.save_profile(&Profile {
+        name: "lean".into(),
+        description: None,
+        mcps: Some(vec![]),
+        skills: Some(vec![]),
+        rules: Some(vec!["r1".into()]),
+        memory_tags: Some(vec![]),
+    }).unwrap();
+    store.save_profile(&Profile {
+        name: "full".into(),
+        description: None,
+        mcps: Some(vec![]),
+        skills: Some(vec![]),
+        rules: Some(vec!["r1".into(), "r2".into()]),
+        memory_tags: Some(vec![]),
+    }).unwrap();
+
+    let cmp = compare_profiles(&store, "lean", "full").unwrap();
+    assert!(cmp.token_delta > 0);
+    assert_eq!(cmp.rules_only_in_b, vec!["r2"]);
+
+    let ci = run_ci_gate(&store, None, Some(100_000), true, false).unwrap();
+    assert!(ci.passed);
+    assert_eq!(ci.sarif["version"], "2.1.0");
+
+    let rep = discover_local_models();
+    assert_eq!(rep.backends.len(), 3);
+}

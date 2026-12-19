@@ -13,17 +13,19 @@ use std::sync::Arc;
 
 use specbox_core::{
     analyze_context_budget, auto_switch_profile, backup_init, backup_pull, backup_push,
-    backup_status, call_mcp_tool, check_drift, compute_telemetry, detect_environments,
-    detect_workspace_sdks, doctor, export_bundle, export_team_manifest, import_bundle,
-    import_from_targets, import_team_manifest, inspect_agents, install_skill_from_git,
-    list_secret_keys, list_snapshots, load_audit_log, load_environments, load_evals,
-    load_guardrails, load_hooks, load_sdks, load_tools_cache, load_workflows, preview_sync_diffs,
-    probe_mcp, remove_eval, remove_hook, remove_sandbox, remove_sdk, remove_secret,
-    remove_workflow, rollback_snapshot, run_eval_suite, run_sandbox_action, run_workflow_by_id,
+    backup_status, call_mcp_tool, check_drift, compare_profiles, compute_telemetry,
+    detect_environments, detect_workspace_sdks, discover_local_models, doctor, export_bundle,
+    export_team_manifest, import_bundle, import_from_targets, import_team_manifest,
+    inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, load_audit_log,
+    load_environments, load_evals, load_guardrails, load_hooks, load_sdks, load_tools_cache,
+    load_workflows, preview_sync_diffs, probe_mcp, pull_ollama_model, remove_eval, remove_hook,
+    remove_sandbox, remove_sdk, remove_secret, remove_workflow, rollback_snapshot,
+    run_agent_prompt, run_ci_gate, run_eval_suite, run_sandbox_action, run_workflow_by_id,
     save_eval, save_guardrails, save_hook, save_tools_cache_entry, save_workflow,
     search_remote_registry, security_audit, set_secret, sync_all, upsert_sandbox, upsert_sdk,
-    AuditEntry, ContextBudgetReport, CustomTarget, DriftItem, EnvKind, EvalCase, EvalResult,
-    GuardrailsConfig, HookRule, McpConfigFormat, McpServer, MemoryScope, PortableBundle, Profile,
+    AgentRunRequest, AgentRunResult, AuditEntry, CiGateReport, ContextBudgetReport, CustomTarget,
+    DriftItem, EnvKind, EvalCase, EvalResult, GuardrailsConfig, HookRule, LocalInferenceReport,
+    McpConfigFormat, McpServer, MemoryScope, PortableBundle, Profile, ProfileComparison,
     RemoteRegistryItem, SandboxActionResult, SandboxEnv, SdkEntry, SdkLanguage, SecurityFinding,
     Store, TargetId, TelemetrySummary, ToolCallResult, ToolWorkflow, WorkflowRunResult,
 };
@@ -154,6 +156,11 @@ pub async fn run_server(root: Option<PathBuf>, port: u16) -> anyhow::Result<()> 
         .route("/api/delete_hook", post(api_delete_hook))
         .route("/api/auto_switch_profile", post(api_auto_switch_profile))
         .route("/api/get_telemetry", post(api_get_telemetry))
+        .route("/api/discover_local_models", post(api_discover_local_models))
+        .route("/api/pull_local_model", post(api_pull_local_model))
+        .route("/api/run_agent_prompt", post(api_run_agent_prompt))
+        .route("/api/compare_profiles", post(api_compare_profiles))
+        .route("/api/run_ci_gate", post(api_run_ci_gate))
         .route("/", get(serve_index))
         .route("/{*path}", get(serve_static))
         .with_state(state);
@@ -878,4 +885,38 @@ async fn api_auto_switch_profile(State(s): State<Arc<AppState>>, Json(r): Json<W
 
 async fn api_get_telemetry(State(s): State<Arc<AppState>>) -> Result<Json<TelemetrySummary>, (StatusCode, String)> {
     Ok(Json(compute_telemetry(&s.open_store()?).map_err(err500)?))
+}
+
+async fn api_discover_local_models() -> Result<Json<LocalInferenceReport>, (StatusCode, String)> {
+    Ok(Json(discover_local_models()))
+}
+
+#[derive(Deserialize)]
+struct PullModelReq { model: String }
+async fn api_pull_local_model(Json(r): Json<PullModelReq>) -> Result<Json<String>, (StatusCode, String)> {
+    Ok(Json(pull_ollama_model(&r.model).map_err(err500)?))
+}
+
+#[derive(Deserialize)]
+struct AgentPromptReq { req: AgentRunRequest }
+async fn api_run_agent_prompt(State(s): State<Arc<AppState>>, Json(r): Json<AgentPromptReq>) -> Result<Json<AgentRunResult>, (StatusCode, String)> {
+    Ok(Json(run_agent_prompt(&s.open_store()?, &r.req).map_err(err500)?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CompareReq { profile_a: String, profile_b: String }
+async fn api_compare_profiles(State(s): State<Arc<AppState>>, Json(r): Json<CompareReq>) -> Result<Json<ProfileComparison>, (StatusCode, String)> {
+    Ok(Json(compare_profiles(&s.open_store()?, &r.profile_a, &r.profile_b).map_err(err500)?))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+struct CiGateReq {
+    max_tokens: Option<usize>,
+    strict_security: bool,
+    with_evals: bool,
+}
+async fn api_run_ci_gate(State(s): State<Arc<AppState>>, Json(r): Json<CiGateReq>) -> Result<Json<CiGateReport>, (StatusCode, String)> {
+    Ok(Json(run_ci_gate(&s.open_store()?, None, r.max_tokens, r.strict_security, r.with_evals).map_err(err500)?))
 }

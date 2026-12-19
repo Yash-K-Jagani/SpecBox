@@ -9,14 +9,15 @@ use std::path::PathBuf;
 
 use specbox_core::{
     analyze_context_budget, auto_switch_profile, backup_init, backup_pull, backup_push,
-    build_full_context, call_mcp_tool, check_drift, compute_telemetry, detect_environments,
-    detect_workspace_sdks, doctor, export_bundle, export_team_manifest, import_bundle,
-    import_from_targets, import_team_manifest, install_skill_from_git, list_secret_keys,
-    list_snapshots, load_audit_log, load_environments, load_sdks, probe_all_mcps, remove_sandbox,
-    remove_sdk, remove_secret, rollback_snapshot, run_eval_suite, run_sandbox_action,
+    build_full_context, call_mcp_tool, check_drift, compare_profiles, compute_telemetry,
+    detect_environments, detect_workspace_sdks, discover_local_models, doctor, export_bundle,
+    export_team_manifest, import_bundle, import_from_targets, import_team_manifest,
+    install_skill_from_git, list_secret_keys, list_snapshots, load_audit_log, load_environments,
+    load_sdks, probe_all_mcps, pull_ollama_model, remove_sandbox, remove_sdk, remove_secret,
+    rollback_snapshot, run_agent_prompt, run_ci_gate, run_eval_suite, run_sandbox_action,
     run_workflow_by_id, search_remote_registry, security_audit, serve_mcp_proxy, serve_mcp_stdio,
-    set_secret, sync_all, upsert_sandbox, upsert_sdk, EnvKind, McpServer, MemoryScope,
-    PortableBundle, Profile, SandboxEnv, SdkEntry, SdkLanguage, Store, TargetId,
+    set_secret, sync_all, upsert_sandbox, upsert_sdk, AgentRunRequest, EnvKind, McpServer,
+    MemoryScope, PortableBundle, Profile, SandboxEnv, SdkEntry, SdkLanguage, Store, TargetId,
 };
 
 #[derive(Parser)]
@@ -195,6 +196,34 @@ enum Commands {
     AutoProfile {
         #[arg(long)]
         project: Option<PathBuf>,
+    },
+    /// Discover local LLM backends (Ollama, LM Studio, llama.cpp) or pull an Ollama model
+    Models {
+        #[arg(long)]
+        pull: Option<String>,
+    },
+    /// Run a live prompt against Ollama, OpenAI, Anthropic, or Gemini with SpecBox rules & MCP tools
+    Ask {
+        prompt: String,
+        #[arg(long, default_value = "ollama")]
+        provider: String,
+        #[arg(long, default_value = "llama3.2")]
+        model: String,
+        #[arg(long)]
+        secret: Option<String>,
+    },
+    /// Compare two SpecBox profiles side-by-side (tokens, MCPs, skills, rules)
+    Compare { a: String, b: String },
+    /// Run CI/CD gate (security audit, token budget, optional evals) with SARIF output
+    Ci {
+        #[arg(long)]
+        max_tokens: Option<usize>,
+        #[arg(long)]
+        strict: bool,
+        #[arg(long)]
+        evals: bool,
+        #[arg(long)]
+        sarif: bool,
     },
 }
 
@@ -1299,6 +1328,57 @@ fn main() -> Result<()> {
             match auto_switch_profile(&store, &proj)? {
                 Some(p) => println!("{} Switched active profile to '{}'", "✓".green(), p),
                 None => println!("No matching language profile found for {}", proj.display()),
+            }
+        }
+        Commands::Models { pull } => {
+            if let Some(m) = pull {
+                let msg = pull_ollama_model(&m)?;
+                println!("{} {}", "✓".green(), msg);
+            } else {
+                let rep = discover_local_models();
+                for b in rep.backends {
+                    println!("  {} ({}) — {}", b.name.bold(), b.endpoint, if b.running { b.detail.green() } else { b.detail.dimmed() });
+                }
+                for m in rep.models {
+                    println!("    • [{}] {} {}", m.backend, m.name, m.size.unwrap_or_default());
+                }
+            }
+        }
+        Commands::Ask { prompt, provider, model, secret } => {
+            let store = resolve_store(cli.root, false)?;
+            let res = run_agent_prompt(&store, &AgentRunRequest {
+                provider,
+                model,
+                endpoint: None,
+                api_key_secret: secret,
+                prompt,
+                include_profile_context: true,
+                max_turns: 4,
+            })?;
+            if !res.tool_calls_made.is_empty() {
+                println!("Tools used: {}", res.tool_calls_made.join(", "));
+            }
+            println!("{}", res.response);
+        }
+        Commands::Compare { a, b } => {
+            let store = resolve_store(cli.root, false)?;
+            let cmp = compare_profiles(&store, &a, &b)?;
+            println!("{} (~{} tok) vs {} (~{} tok) | delta: {:+} tok", cmp.profile_a, cmp.tokens_a, cmp.profile_b, cmp.tokens_b, cmp.token_delta);
+            println!("  MCPs only in {}: {:?}", cmp.profile_a, cmp.mcps_only_in_a);
+            println!("  MCPs only in {}: {:?}", cmp.profile_b, cmp.mcps_only_in_b);
+        }
+        Commands::Ci { max_tokens, strict, evals, sarif } => {
+            let store = resolve_store(cli.root, false)?;
+            let rep = run_ci_gate(&store, None, max_tokens, strict, evals)?;
+            if sarif {
+                println!("{}", serde_json::to_string_pretty(&rep.sarif)?);
+            } else {
+                for c in &rep.checks {
+                    println!("{} {} — {}", if c.passed { "✓".green() } else { "✗".red() }, c.name, c.detail);
+                }
+            }
+            if !rep.passed {
+                std::process::exit(1);
             }
         }
     }

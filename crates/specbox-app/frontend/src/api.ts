@@ -1,7 +1,10 @@
 import type {
+  AgentRunRequest,
+  AgentRunResult,
   AgentStatus,
   AuditEntry,
   BackupStatus,
+  CiGateReport,
   ContextBudgetReport,
   DoctorDto,
   DriftItem,
@@ -12,10 +15,12 @@ import type {
   FileDiff,
   GuardrailsConfig,
   HookRule,
+  LocalInferenceReport,
   McpServer,
   MemoryEntry,
   ProbeResult,
   Profile,
+  ProfileComparison,
   RemoteRegistryItem,
   RuleEntry,
   SandboxActionResult,
@@ -290,4 +295,11 @@ export const api = {
   autoSwitchProfile: (workspace: string | null = null) =>
     invoke<string | null>("auto_switch_profile", { workspace }),
   getTelemetry: () => invoke<TelemetrySummary>("get_telemetry"),
+  discoverLocalModels: () => invoke<LocalInferenceReport>("discover_local_models"),
+  pullLocalModel: (model: string) => invoke<string>("pull_local_model", { model }),
+  runAgentPrompt: (req: AgentRunRequest) => invoke<AgentRunResult>("run_agent_prompt", { req }),
+  compareProfiles: (profileA: string, profileB: string) =>
+    invoke<ProfileComparison>("compare_profiles", { profileA, profileB }),
+  runCiGate: (maxTokens: number | null, strictSecurity: boolean, withEvals: boolean) =>
+    invoke<CiGateReport>("run_ci_gate", { maxTokens, strictSecurity, withEvals }),
 };

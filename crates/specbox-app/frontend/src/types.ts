@@ -349,3 +349,70 @@ export interface TelemetrySummary {
   p95_latency_ms: number;
   by_mcp: McpTelemetryStat[];
 }
+
+export interface LocalBackendStatus {
+  name: string;
+  endpoint: string;
+  running: boolean;
+  detail: string;
+}
+
+export interface LocalModelInfo {
+  backend: string;
+  name: string;
+  size?: string | null;
+}
+
+export interface LocalInferenceReport {
+  backends: LocalBackendStatus[];
+  models: LocalModelInfo[];
+}
+
+export interface AgentRunRequest {
+  provider: string;
+  model: string;
+  endpoint?: string | null;
+  api_key_secret?: string | null;
+  prompt: string;
+  include_profile_context: boolean;
+  max_turns: number;
+}
+
+export interface AgentRunResult {
+  ok: boolean;
+  provider: string;
+  model: string;
+  response: string;
+  tool_calls_made: string[];
+  duration_ms: number;
+}
+
+export interface ProfileComparison {
+  profile_a: string;
+  profile_b: string;
+  tokens_a: number;
+  tokens_b: number;
+  token_delta: number;
+  mcps_only_in_a: string[];
+  mcps_only_in_b: string[];
+  skills_only_in_a: string[];
+  skills_only_in_b: string[];
+  rules_only_in_a: string[];
+  rules_only_in_b: string[];
+}
+
+export interface CiCheck {
+  name: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface CiGateReport {
+  passed: boolean;
+  security_findings: number;
+  total_tokens: number;
+  evals_passed: number;
+  evals_total: number;
+  checks: CiCheck[];
+  sarif: unknown;
+}
