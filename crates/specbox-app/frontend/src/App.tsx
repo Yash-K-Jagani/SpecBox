@@ -46,6 +46,8 @@ import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
 import { DiffDrawer } from "./components/DiffDrawer";
 import { MarkdownPreview } from "./components/MarkdownPreview";
 import { McpEditorDrawer } from "./components/McpEditorDrawer";
+import { PromptStudioCard } from "./features/PromptStudioCard";
+import { ResourceGraphCard } from "./features/ResourceGraphCard";
 import type {
   AgentRunResult,
   AgentStatus,
@@ -1201,6 +1203,8 @@ export default function App() {
                       </div>
                     )}
                   </div>
+
+                  <ResourceGraphCard />
 
                   <div className="t3-card rounded-xl p-4 space-y-3">
                     <div className="text-xs font-semibold text-zinc-200">
@@ -4657,6 +4661,8 @@ export default function App() {
                       </div>
                     )}
                   </div>
+
+                  <PromptStudioCard onUsePrompt={(b) => setRunPrompt(b)} notify={notify} />
                 </div>
               )}
 

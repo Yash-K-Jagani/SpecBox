@@ -768,3 +768,36 @@ fn test_resource_graph_and_prompt_studio() {
     let rendered = render_prompt("Review {{lang}} code.", &BTreeMap::from([("lang".into(), "Rust".into())]));
     assert_eq!(rendered, "Review Rust code.");
 }
+
+#[test]
+fn test_history_ide_sync_and_model_router() {
+    use specbox_core::{
+        ensure_ai_gitignore, list_resource_revisions, load_model_router, read_resource_revision,
+        save_model_router, save_resource_revision, ModelEndpoint, ModelRouterConfig,
+    };
+
+    let tmp = TempDir::new().unwrap();
+    let store = Store::init(tmp.path().join("s")).unwrap();
+
+    // Per-resource history
+    let rev = save_resource_revision(&store, "rules", "rust", "v1 content").unwrap();
+    assert_eq!(list_resource_revisions(&store, "rules", "rust").unwrap().len(), 1);
+    assert_eq!(read_resource_revision(&store, "rules", "rust", &rev.id).unwrap(), "v1 content");
+
+    // AI gitignore helper
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(&repo).unwrap();
+    assert_eq!(ensure_ai_gitignore(&repo).unwrap(), 4);
+    assert_eq!(ensure_ai_gitignore(&repo).unwrap(), 0);
+
+    // Model router config
+    save_model_router(&store, &ModelRouterConfig {
+        chain: vec![ModelEndpoint {
+            provider: "ollama".into(),
+            model: "qwen2.5-coder:7b".into(),
+            endpoint: None,
+            api_key_secret: None,
+        }],
+    }).unwrap();
+    assert_eq!(load_model_router(&store).unwrap().chain[0].model, "qwen2.5-coder:7b");
+}

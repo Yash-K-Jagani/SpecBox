@@ -7,7 +7,9 @@ pub mod environments;
 pub mod error;
 pub mod evals;
 pub mod guardrails;
+pub mod history;
 pub mod hooks;
+pub mod ide_sync;
 pub mod linter;
 pub mod local_models;
 pub mod mcp_server;
@@ -18,6 +20,7 @@ pub mod prompts;
 pub mod proxy;
 pub mod registry;
 pub mod resource_graph;
+pub mod router;
 pub mod scanner;
 pub mod scheduler;
 pub mod sdks;
@@ -62,7 +65,10 @@ pub use registry::{
 };
 pub use error::{Result, SpecBoxError};
 pub use evals::{load_evals, remove_eval, run_eval_suite, save_eval, EvalCase, EvalResult};
+pub use history::{list_resource_revisions, read_resource_revision, save_resource_revision, RevisionInfo};
 pub use hooks::{auto_switch_profile, load_hooks, remove_hook, run_hooks, save_hook, HookEvent, HookRule};
+pub use ide_sync::{detect_ide_extensions, ensure_ai_gitignore, IdeExtensionReport};
+pub use router::{load_model_router, run_routed_prompt, save_model_router, ModelEndpoint, ModelRouterConfig};
 pub use telemetry::{compute_telemetry, McpTelemetryStat, TelemetrySummary};
 pub use workflows::{
     load_workflows, remove_workflow, run_workflow_by_id, save_workflow, ToolWorkflow,
