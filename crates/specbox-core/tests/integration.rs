@@ -650,3 +650,43 @@ fn test_scanner_linter_scheduler_and_encrypted_vault() {
     assert!(import_encrypted_vault(&store, "wrong", &vault_path).is_err());
     assert_eq!(import_encrypted_vault(&store, "pass1234", &vault_path).unwrap(), 0);
 }
+
+#[test]
+fn test_target_id_aliases_central_skills_dir_and_hidden_command() {
+    use specbox_core::{hidden_command, install_skill_from_npx, TargetId};
+
+    // Serde aliases for OpenCode and VsCode
+    let t_oc: TargetId = serde_json::from_str("\"opencode\"").unwrap();
+    let t_oc_kebab: TargetId = serde_json::from_str("\"open-code\"").unwrap();
+    assert_eq!(t_oc, TargetId::OpenCode);
+    assert_eq!(t_oc_kebab, TargetId::OpenCode);
+
+    let t_vs: TargetId = serde_json::from_str("\"vscode\"").unwrap();
+    let t_vs_kebab: TargetId = serde_json::from_str("\"vs-code\"").unwrap();
+    assert_eq!(t_vs, TargetId::VsCode);
+    assert_eq!(t_vs_kebab, TargetId::VsCode);
+
+    // Central skills folder
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    let central_skills = tmp.path().join("my-central-skills");
+    let store = Store::init(home.join(".specbox")).unwrap();
+    let mut cfg = store.load_config().unwrap();
+    cfg.central_skills_dir = Some(central_skills.clone());
+    store.save_config(&cfg).unwrap();
+    assert_eq!(store.skills_dir(), central_skills);
+
+    store.create_skill_template("central-skill", Some("Single folder")).unwrap();
+    assert!(central_skills.join("central-skill").join("SKILL.md").exists());
+
+    // hidden_command works
+    let out = if cfg!(windows) {
+        hidden_command("cmd").args(["/C", "echo", "ok"]).output().unwrap()
+    } else {
+        hidden_command("sh").args(["-c", "echo ok"]).output().unwrap()
+    };
+    assert!(out.status.success());
+
+    // npx skill rejects empty input
+    assert!(install_skill_from_npx(&store, "   ", None).is_err());
+}

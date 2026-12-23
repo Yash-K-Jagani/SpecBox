@@ -12,7 +12,8 @@ use specbox_core::{
     build_full_context, call_mcp_tool, check_drift, compare_profiles, compute_telemetry,
     detect_environments, detect_workspace_sdks, discover_local_models, doctor, export_bundle,
     export_encrypted_vault, export_team_manifest, import_bundle, import_encrypted_vault,
-    import_from_targets, import_team_manifest, install_skill_from_git, lint_rules_and_skills,
+    import_from_targets, import_team_manifest, install_skill_from_git, install_skill_from_npx,
+    lint_rules_and_skills,
     list_secret_keys, list_snapshots, load_audit_log, load_environments, load_sdks,
     probe_all_mcps, pull_ollama_model, remove_sandbox, remove_sdk, remove_secret,
     rollback_snapshot, run_agent_prompt, run_ci_gate, run_eval_suite, run_sandbox_action,
@@ -288,6 +289,12 @@ enum SkillCmd {
         url: String,
         #[arg(long)]
         path: Option<String>,
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Install a skill via npx (`npx -y skills add <pkg>` or npm package)
+    InstallNpx {
+        package: String,
         #[arg(long)]
         name: Option<String>,
     },
@@ -692,6 +699,16 @@ fn main() -> Result<()> {
                         install_skill_from_git(&store, &url, path.as_deref(), name.as_deref())?;
                     println!(
                         "{} Installed skill '{}' at {}",
+                        "✓".green(),
+                        skill_name,
+                        dest.display()
+                    );
+                }
+                SkillCmd::InstallNpx { package, name } => {
+                    let (skill_name, dest) =
+                        install_skill_from_npx(&store, &package, name.as_deref())?;
+                    println!(
+                        "{} Installed skill '{}' via npx at {}",
                         "✓".green(),
                         skill_name,
                         dest.display()

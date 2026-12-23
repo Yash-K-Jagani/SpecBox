@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -103,7 +103,7 @@ pub fn call_mcp_tool(
         });
     };
 
-    let mut child = Command::new(cmd)
+    let mut child = crate::process_util::hidden_command(cmd)
         .args(&srv.args)
         .envs(&srv.env)
         .stdin(Stdio::piped())
@@ -250,7 +250,7 @@ struct WarmWorker {
 
 impl WarmWorker {
     fn spawn_and_init(cmd: &str, args: &[String], env: &BTreeMap<String, String>) -> Result<Self> {
-        let mut child = Command::new(cmd)
+        let mut child = crate::process_util::hidden_command(cmd)
             .args(args)
             .envs(env)
             .stdin(Stdio::piped())
@@ -644,7 +644,7 @@ fn call_http_mcp_tool(
         }
     });
     let body = serde_json::to_string(&payload)?;
-    let mut cmd = Command::new("curl");
+    let mut cmd = crate::process_util::hidden_command("curl");
     cmd.args([
         "-sS",
         "--max-time",

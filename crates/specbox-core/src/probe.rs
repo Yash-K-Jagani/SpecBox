@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -77,7 +77,7 @@ pub fn probe_mcp(name: &str, raw_server: &McpServer) -> ProbeResult {
         };
     };
 
-    let mut child = match Command::new(cmd)
+    let mut child = match crate::process_util::hidden_command(cmd)
         .args(&srv.args)
         .envs(&srv.env)
         .stdin(Stdio::piped())

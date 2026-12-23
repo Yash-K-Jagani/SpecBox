@@ -3,7 +3,6 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::error::{Result, SpecBoxError};
 use crate::guardrails::{load_guardrails, save_guardrails, GuardrailsConfig};
@@ -26,7 +25,7 @@ pub struct RemoteRegistryItem {
 }
 
 fn curl_json(url: &str) -> Result<Value> {
-    let out = Command::new("curl")
+    let out = crate::process_util::hidden_command("curl")
         .args([
             "-fsSL",
             "--max-time",

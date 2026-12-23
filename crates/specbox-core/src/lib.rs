@@ -13,6 +13,7 @@ pub mod local_models;
 pub mod mcp_server;
 pub mod models;
 pub mod probe;
+pub mod process_util;
 pub mod proxy;
 pub mod registry;
 pub mod scanner;
@@ -27,7 +28,7 @@ pub mod workflows;
 
 pub use backup::{
     backup_init, backup_pull, backup_push, backup_status, export_bundle, import_bundle,
-    install_skill_from_git, BackupStatus, PortableBundle,
+    install_skill_from_git, install_skill_from_npx, BackupStatus, PortableBundle,
 };
 pub use agent_runner::{run_agent_arena, run_agent_prompt, AgentRunRequest, AgentRunResult, ArenaResult};
 pub use linter::{lint_rules_and_skills, LintIssue, LintReport};
@@ -69,6 +70,7 @@ pub use models::{
     SyncState, TargetId,
 };
 pub use probe::{load_tools_cache, probe_all_mcps, probe_mcp, save_tools_cache_entry, McpToolInfo, ProbeResult};
+pub use process_util::hidden_command;
 pub use sdks::{detect_workspace_sdks, load_sdks, remove_sdk, upsert_sdk, SdkEntry, SdkLanguage, SdkStore};
 pub use secrets::{
     export_encrypted_vault, get_secret, import_encrypted_vault, list_secret_keys, remove_secret,

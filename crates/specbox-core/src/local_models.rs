@@ -1,6 +1,5 @@
 use serde::Serialize;
 use serde_json::Value;
-use std::process::Command;
 
 use crate::error::{Result, SpecBoxError};
 
@@ -26,7 +25,7 @@ pub struct LocalInferenceReport {
 }
 
 fn curl_get_json(url: &str) -> Option<Value> {
-    let out = Command::new("curl")
+    let out = crate::process_util::hidden_command("curl")
         .args(["-fsSL", "--max-time", "2", url])
         .output()
         .ok()?;
@@ -63,7 +62,7 @@ pub fn discover_local_models() -> LocalInferenceReport {
                     running: true,
                     detail: "HTTP API online".to_string(),
                 }
-            } else if let Ok(out) = Command::new("ollama").arg("list").output() {
+            } else if let Ok(out) = crate::process_util::hidden_command("ollama").arg("list").output() {
                 let ok = out.status.success();
                 if ok {
                     let text = String::from_utf8_lossy(&out.stdout);
@@ -141,7 +140,7 @@ fn probe_openai_compat(name: &str, endpoint: &str, online_msg: &str) -> (LocalBa
 }
 
 pub fn pull_ollama_model(model: &str) -> Result<String> {
-    let out = Command::new("ollama")
+    let out = crate::process_util::hidden_command("ollama")
         .args(["pull", model])
         .output()
         .map_err(|e| SpecBoxError::InvalidConfig(format!("ollama unavailable: {e}")))?;

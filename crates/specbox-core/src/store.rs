@@ -84,6 +84,13 @@ impl Store {
     }
 
     pub fn skills_dir(&self) -> PathBuf {
+        if let Ok(cfg) = self.load_config() {
+            if let Some(dir) = cfg.central_skills_dir {
+                if !dir.as_os_str().is_empty() {
+                    return dir;
+                }
+            }
+        }
         self.root.join("skills")
     }
 

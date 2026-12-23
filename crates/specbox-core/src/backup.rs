@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::environments::{load_environments, upsert_sandbox, SandboxEnv};
 use crate::error::{Result, SpecBoxError};
@@ -122,7 +121,7 @@ pub fn backup_status(store: &Store) -> Result<BackupStatus> {
 }
 
 fn run_git(cwd: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("git").current_dir(cwd).args(args).output()?;
+    let out = crate::process_util::hidden_command("git").current_dir(cwd).args(args).output()?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let stdout = String::from_utf8_lossy(&out.stdout);
@@ -194,7 +193,7 @@ pub fn install_skill_from_git(
     let clone_dir = tmp.path().join("repo");
     let clone_str = clone_dir.to_string_lossy().to_string();
 
-    let out = Command::new("git")
+    let out = crate::process_util::hidden_command("git")
         .args(["clone", "--depth", "1", repo_url, &clone_str])
         .output()?;
     if !out.status.success() {
@@ -241,4 +240,100 @@ pub fn install_skill_from_git(
 
     let dest = store.add_skill_from_dir(&derived_name, &skill_src)?;
     Ok((derived_name, dest))
+}
+
+/// Downloads and installs a skill (`SKILL.md`) via `npx` (e.g. `owner/repo` via `npx -y skills add`
+/// or an npm package via `npm pack` + extraction) into the central SpecBox skills folder.
+pub fn install_skill_from_npx(
+    store: &Store,
+    package: &str,
+    name: Option<&str>,
+) -> Result<(String, PathBuf)> {
+    let pkg = package.trim();
+    if pkg.is_empty() {
+        return Err(SpecBoxError::InvalidConfig("Package name cannot be empty".into()));
+    }
+
+    let tmp = tempfile::TempDir::new()?;
+    let work_dir = tmp.path();
+
+    // 1. Try `npx -y skills add <pkg> -y` when it looks like a GitHub/skills slug (`owner/repo`)
+    //    or try `npm pack` + `tar -xf` for npm packages, falling back to `npx -y <pkg>`.
+    let is_owner_repo = pkg.contains('/') && !pkg.starts_with('@') && !pkg.contains(' ');
+    if is_owner_repo {
+        let _ = crate::process_util::hidden_command(if cfg!(windows) { "npx.cmd" } else { "npx" })
+            .current_dir(work_dir)
+            .args(["-y", "skills", "add", pkg, "-y"])
+            .output();
+    } else {
+        let npm_bin = if cfg!(windows) { "npm.cmd" } else { "npm" };
+        let pack_out = crate::process_util::hidden_command(npm_bin)
+            .current_dir(work_dir)
+            .args(["pack", pkg])
+            .output();
+        if let Ok(o) = pack_out {
+            if o.status.success() {
+                let tgz = String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .last()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if !tgz.is_empty() {
+                    let _ = crate::process_util::hidden_command("tar")
+                        .current_dir(work_dir)
+                        .args(["-xzf", &tgz])
+                        .output();
+                }
+            }
+        }
+        if !find_skill_dirs(work_dir).is_empty() {
+            // already extracted
+        } else {
+            let npx_bin = if cfg!(windows) { "npx.cmd" } else { "npx" };
+            let _ = crate::process_util::hidden_command(npx_bin)
+                .current_dir(work_dir)
+                .args(["-y", pkg])
+                .output();
+        }
+    }
+
+    let skill_dirs = find_skill_dirs(work_dir);
+    let skill_src = skill_dirs.into_iter().next().ok_or_else(|| {
+        SpecBoxError::InvalidConfig(format!(
+            "No SKILL.md found after running npx/npm for '{pkg}'"
+        ))
+    })?;
+
+    let derived_name = name
+        .map(str::to_string)
+        .or_else(|| {
+            skill_src
+                .file_name()
+                .and_then(|n| n.to_str())
+                .filter(|n| *n != "package")
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| {
+            pkg.rsplit('/')
+                .next()
+                .unwrap_or("npx-skill")
+                .trim_start_matches('@')
+                .to_string()
+        });
+
+    let dest = store.add_skill_from_dir(&derived_name, &skill_src)?;
+    Ok((derived_name, dest))
+}
+
+fn find_skill_dirs(root: &Path) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for entry in walkdir::WalkDir::new(root).max_depth(5).into_iter().flatten() {
+        if entry.file_name() == "SKILL.md" {
+            if let Some(parent) = entry.path().parent() {
+                dirs.push(parent.to_path_buf());
+            }
+        }
+    }
+    dirs
 }

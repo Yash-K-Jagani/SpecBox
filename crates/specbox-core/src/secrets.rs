@@ -105,7 +105,7 @@ fn resolve_value(val: &str) -> String {
             return v;
         }
     } else if let Some(op_ref) = val.strip_prefix("${op:").and_then(|r| r.strip_suffix('}')) {
-        if let Ok(out) = std::process::Command::new("op")
+        if let Ok(out) = crate::process_util::hidden_command("op")
             .args(["read", &format!("op://{op_ref}")])
             .output()
         {
@@ -117,7 +117,7 @@ fn resolve_value(val: &str) -> String {
             }
         }
     } else if let Some(bw_item) = val.strip_prefix("${bw:").and_then(|r| r.strip_suffix('}')) {
-        if let Ok(out) = std::process::Command::new("bw")
+        if let Ok(out) = crate::process_util::hidden_command("bw")
             .args(["get", "password", bw_item])
             .output()
         {

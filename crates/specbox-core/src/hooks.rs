@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use crate::error::{Result, SpecBoxError};
 use crate::sdks::detect_workspace_sdks;
@@ -76,11 +75,11 @@ pub fn run_hooks(store: &Store, event: HookEvent, env_vars: &[(&str, &str)]) -> 
     let mut outputs = Vec::new();
     for h in hooks.into_iter().filter(|h| h.enabled && h.event == event) {
         let mut cmd = if cfg!(windows) {
-            let mut c = Command::new("cmd");
+            let mut c = crate::process_util::hidden_command("cmd");
             c.args(["/C", &h.command]);
             c
         } else {
-            let mut c = Command::new("sh");
+            let mut c = crate::process_util::hidden_command("sh");
             c.args(["-c", &h.command]);
             c
         };

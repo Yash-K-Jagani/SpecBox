@@ -467,3 +467,11 @@ export interface ArenaResult {
   a: AgentRunResult;
   b: AgentRunResult;
 }
+
+export type SkillSyncMode = "symlink-or-copy" | "copy";
+
+export interface SkillsSettings {
+  skills_dir: string;
+  central_skills_dir?: string | null;
+  skill_sync_mode: SkillSyncMode;
+}

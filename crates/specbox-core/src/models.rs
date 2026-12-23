@@ -15,10 +15,12 @@ pub enum TargetId {
     ClaudeCode,
     ClaudeDesktop,
     Cursor,
+    #[serde(alias = "opencode")]
     OpenCode,
     Codex,
     Windsurf,
     GeminiCli,
+    #[serde(alias = "vscode")]
     VsCode,
     Cline,
 }
@@ -168,6 +170,9 @@ pub struct GlobalConfig {
     /// Disabled individual MCP tools in `"mcp_name:tool_name"` format.
     #[serde(default)]
     pub disabled_tools: Vec<String>,
+    /// Optional unified central folder for all skills (defaults to `~/.specbox/skills`).
+    #[serde(default)]
+    pub central_skills_dir: Option<PathBuf>,
 }
 
 impl Default for GlobalConfig {
@@ -182,6 +187,7 @@ impl Default for GlobalConfig {
             skill_targets: BTreeMap::new(),
             rule_targets: BTreeMap::new(),
             disabled_tools: Vec::new(),
+            central_skills_dir: None,
         }
     }
 }

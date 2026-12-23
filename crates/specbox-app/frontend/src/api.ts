@@ -34,6 +34,8 @@ import type {
   SdkLanguage,
   SecurityFinding,
   SkillEntry,
+  SkillSyncMode,
+  SkillsSettings,
   SnapshotInfo,
   StatusDto,
   SyncReportDto,
@@ -320,4 +322,9 @@ export const api = {
     invoke<number>("import_encrypted_vault", { passphrase, path }),
   runAgentArena: (reqA: AgentRunRequest, reqB: AgentRunRequest) =>
     invoke<ArenaResult>("run_agent_arena", { reqA, reqB }),
+  installSkillNpx: (pkg: string, name: string | null = null) =>
+    invoke<string>("install_skill_npx", { pkg, name }),
+  getSkillsSettings: () => invoke<SkillsSettings>("get_skills_settings"),
+  setSkillsSettings: (centralSkillsDir: string | null, skillSyncMode: SkillSyncMode | null) =>
+    invoke<void>("set_skills_settings", { centralSkillsDir, skillSyncMode }),
 };

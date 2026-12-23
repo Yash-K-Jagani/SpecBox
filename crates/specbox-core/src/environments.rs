@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 
 use crate::error::{Result, SpecBoxError};
 use crate::store::Store;
@@ -129,12 +128,15 @@ pub fn detect_environments() -> EnvDiscoveryReport {
         ("wsl", &["--version"][..]),
     ];
 
-    let mut runtimes: Vec<DetectedRuntime> = std::thread::scope(|scope| {
+    let mut runtimes: Vec<DetectedRuntime> = Vec::new();
+    let mut discovered_sandboxes = Vec::new();
+
+    std::thread::scope(|scope| {
         let handles: Vec<_> = checks
             .iter()
             .map(|&(bin, args)| {
                 scope.spawn(move || {
-                    let out = Command::new(bin).args(args).output();
+                    let out = crate::process_util::hidden_command(bin).args(args).output();
                     match out {
                         Ok(o) if o.status.success() => {
                             let ver = String::from_utf8_lossy(&o.stdout)
@@ -158,60 +160,66 @@ pub fn detect_environments() -> EnvDiscoveryReport {
                 })
             })
             .collect();
-        handles.into_iter().map(|h| h.join().unwrap()).collect()
+
+        let docker_handle = scope.spawn(|| {
+            let mut found = Vec::new();
+            if let Ok(out) = crate::process_util::hidden_command("docker")
+                .args(["ps", "-a", "--format", "{{.Names}}\t{{.Image}}\t{{.Status}}"])
+                .output()
+            {
+                if out.status.success() {
+                    for line in String::from_utf8_lossy(&out.stdout).lines() {
+                        let parts: Vec<&str> = line.split('\t').collect();
+                        if parts.len() >= 2 && !parts[0].trim().is_empty() {
+                            let cname = parts[0].trim();
+                            found.push(SandboxEnv {
+                                id: format!("docker-{cname}"),
+                                name: cname.to_string(),
+                                kind: EnvKind::Docker,
+                                path: None,
+                                target: Some(parts[1].trim().to_string()),
+                                notes: parts.get(2).map(|s| s.trim().to_string()),
+                                env: BTreeMap::new(),
+                                enabled: true,
+                            });
+                        }
+                    }
+                }
+            }
+            found
+        });
+
+        let wsl_handle = scope.spawn(|| {
+            let mut found = Vec::new();
+            #[cfg(target_os = "windows")]
+            if let Ok(out) = crate::process_util::hidden_command("wsl").args(["-l", "-q"]).output() {
+                if out.status.success() {
+                    let raw = decode_wsl_output(&out.stdout);
+                    for line in raw.lines() {
+                        let distro = line.trim().trim_matches('\0');
+                        if !distro.is_empty() {
+                            found.push(SandboxEnv {
+                                id: format!("wsl-{}", distro.to_ascii_lowercase()),
+                                name: distro.to_string(),
+                                kind: EnvKind::Wsl,
+                                path: None,
+                                target: Some(distro.to_string()),
+                                notes: Some("WSL2 distribution".to_string()),
+                                env: BTreeMap::new(),
+                                enabled: true,
+                            });
+                        }
+                    }
+                }
+            }
+            found
+        });
+
+        runtimes = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        discovered_sandboxes.extend(docker_handle.join().unwrap());
+        discovered_sandboxes.extend(wsl_handle.join().unwrap());
     });
     runtimes.sort_by(|a, b| a.name.cmp(&b.name));
-
-    let mut discovered_sandboxes = Vec::new();
-
-    // Discover Docker containers if docker is available
-    if let Ok(out) = Command::new("docker")
-        .args(["ps", "-a", "--format", "{{.Names}}\t{{.Image}}\t{{.Status}}"])
-        .output()
-    {
-        if out.status.success() {
-            for line in String::from_utf8_lossy(&out.stdout).lines() {
-                let parts: Vec<&str> = line.split('\t').collect();
-                if parts.len() >= 2 && !parts[0].trim().is_empty() {
-                    let cname = parts[0].trim();
-                    discovered_sandboxes.push(SandboxEnv {
-                        id: format!("docker-{cname}"),
-                        name: cname.to_string(),
-                        kind: EnvKind::Docker,
-                        path: None,
-                        target: Some(parts[1].trim().to_string()),
-                        notes: parts.get(2).map(|s| s.trim().to_string()),
-                        env: BTreeMap::new(),
-                        enabled: true,
-                    });
-                }
-            }
-        }
-    }
-
-    // Discover WSL distros on Windows
-    #[cfg(target_os = "windows")]
-    if let Ok(out) = Command::new("wsl").args(["-l", "-q"]).output() {
-        if out.status.success() {
-            // wsl -l -q outputs UTF-16LE on Windows
-            let raw = decode_wsl_output(&out.stdout);
-            for line in raw.lines() {
-                let distro = line.trim().trim_matches('\0');
-                if !distro.is_empty() {
-                    discovered_sandboxes.push(SandboxEnv {
-                        id: format!("wsl-{}", distro.to_ascii_lowercase()),
-                        name: distro.to_string(),
-                        kind: EnvKind::Wsl,
-                        path: None,
-                        target: Some(distro.to_string()),
-                        notes: Some("WSL2 distribution".to_string()),
-                        env: BTreeMap::new(),
-                        enabled: true,
-                    });
-                }
-            }
-        }
-    }
 
     EnvDiscoveryReport {
         runtimes,
@@ -227,7 +235,7 @@ pub struct SandboxActionResult {
 }
 
 fn run_cmd_capture(bin: &str, args: &[&str], cwd: Option<&str>) -> SandboxActionResult {
-    let mut cmd = Command::new(bin);
+    let mut cmd = crate::process_util::hidden_command(bin);
     cmd.args(args);
     if let Some(dir) = cwd.filter(|d| !d.trim().is_empty()) {
         cmd.current_dir(dir);

@@ -177,9 +177,58 @@ export const MCP_CATALOG: McpPreset[] = [
     command: "uvx",
     args: ["mcp-server-docker"],
   },
+  {
+    name: "notion",
+    description: "Search, read, and update Notion pages and databases",
+    command: "npx",
+    args: ["-y", "@notionhq/notion-mcp-server"],
+    env: { OPENAPI_MCP_HEADERS: "${secret:NOTION_TOKEN}" },
+  },
+  {
+    name: "supabase",
+    description: "Manage Supabase Postgres databases, edge functions, and auth",
+    command: "npx",
+    args: ["-y", "@supabase/mcp-server-supabase"],
+    env: { SUPABASE_ACCESS_TOKEN: "${secret:SUPABASE_ACCESS_TOKEN}" },
+  },
+  {
+    name: "cloudflare",
+    description: "Manage Cloudflare Workers, KV, R2, and D1 databases",
+    command: "npx",
+    args: ["-y", "@cloudflare/mcp-server-cloudflare"],
+    env: { CLOUDFLARE_API_TOKEN: "${secret:CLOUDFLARE_API_TOKEN}" },
+  },
+  {
+    name: "redis",
+    description: "Inspect keys, run queries, and manage Redis caches",
+    command: "npx",
+    args: ["-y", "@modelcontextprotocol/server-redis", "redis://localhost:6379"],
+  },
+  {
+    name: "stripe",
+    description: "Inspect Stripe customers, payments, and subscriptions",
+    command: "npx",
+    args: ["-y", "@stripe/mcp"],
+    env: { STRIPE_SECRET_KEY: "${secret:STRIPE_SECRET_KEY}" },
+  },
 ];
 
 export const SKILL_CATALOG: SkillPreset[] = [
+  {
+    name: "sql-optimizer",
+    description: "Analyze SQL queries, indexes, and EXPLAIN plans for Postgres/SQLite",
+    content: `---\nname: sql-optimizer\ndescription: Analyze SQL queries, indexes, and EXPLAIN plans\n---\n\n# SQL Optimizer\n- Check EXPLAIN ANALYZE before adding indexes.\n- Prefer parameterized queries and avoid N+1 loops.\n`,
+  },
+  {
+    name: "docker-compose",
+    description: "Author secure multi-stage Dockerfiles and compose stacks",
+    content: `---\nname: docker-compose\ndescription: Author secure multi-stage Dockerfiles and compose stacks\n---\n\n# Docker & Compose\n- Use slim/alpine multi-stage builds.\n- Never bake secrets into image layers.\n`,
+  },
+  {
+    name: "ci-cd-github",
+    description: "Write fast, cached GitHub Actions workflows with security gates",
+    content: `---\nname: ci-cd-github\ndescription: Write fast, cached GitHub Actions workflows\n---\n\n# GitHub Actions CI\n- Cache dependencies and pin action versions.\n- Run lint, unit tests, and security audit on every PR.\n`,
+  },
   {
     name: "rust-reviewer",
     description: "Review Rust code for ownership, error handling, and idiomatic patterns",

@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::process::Command;
 use std::time::Instant;
 
 use crate::error::Result;
@@ -42,7 +41,7 @@ pub struct AgentRunResult {
 
 fn curl_post_json(url: &str, headers: &[(&str, String)], body: &Value) -> std::result::Result<Value, String> {
     let payload = serde_json::to_string(body).map_err(|e| e.to_string())?;
-    let mut cmd = Command::new("curl");
+    let mut cmd = crate::process_util::hidden_command("curl");
     cmd.args(["-sS", "--max-time", "45", "-X", "POST", "-H", "Content-Type: application/json"]);
     for (k, v) in headers {
         cmd.arg("-H").arg(format!("{k}: {v}"));

@@ -17,7 +17,7 @@ use specbox_core::{
     detect_environments, detect_workspace_sdks, discover_local_models, doctor, export_bundle,
     export_encrypted_vault, export_team_manifest, import_bundle, import_encrypted_vault,
     import_from_targets, import_team_manifest, inspect_agents, install_skill_from_git,
-    lint_rules_and_skills, list_secret_keys, list_snapshots, load_audit_log, load_environments,
+    install_skill_from_npx, lint_rules_and_skills, list_secret_keys, list_snapshots, load_audit_log, load_environments,
     load_evals, load_guardrails, load_hooks, load_schedules, load_sdks, load_tools_cache,
     load_workflows, preview_sync_diffs, probe_mcp, pull_ollama_model, remove_eval, remove_hook,
     remove_sandbox, remove_schedule, remove_sdk, remove_secret, remove_workflow, rollback_snapshot,
@@ -29,7 +29,7 @@ use specbox_core::{
     EvalResult, GuardrailsConfig, HookRule, LintReport, LocalInferenceReport, McpConfigFormat,
     McpServer, MemoryScope, PortableBundle, Profile, ProfileComparison, ProjectScanReport,
     RemoteRegistryItem, SandboxActionResult, SandboxEnv, ScheduleRunResult, ScheduledJob, SdkEntry,
-    SdkLanguage, SecurityFinding, Store, TargetId, TelemetrySummary, ToolCallResult, ToolWorkflow,
+    SdkLanguage, SecurityFinding, SkillSyncMode, Store, TargetId, TelemetrySummary, ToolCallResult, ToolWorkflow,
     WorkflowRunResult,
 };
 
@@ -173,6 +173,9 @@ pub async fn run_server(root: Option<PathBuf>, port: u16) -> anyhow::Result<()> 
         .route("/api/export_encrypted_vault", post(api_export_encrypted_vault))
         .route("/api/import_encrypted_vault", post(api_import_encrypted_vault))
         .route("/api/run_agent_arena", post(api_run_agent_arena))
+        .route("/api/install_skill_npx", post(api_install_skill_npx))
+        .route("/api/get_skills_settings", post(api_get_skills_settings))
+        .route("/api/set_skills_settings", post(api_set_skills_settings))
         .route("/", get(serve_index))
         .route("/{*path}", get(serve_static))
         .with_state(state);
@@ -276,18 +279,19 @@ async fn get_agents(State(s): State<Arc<AppState>>) -> Result<Json<serde_json::V
 
 #[derive(Deserialize)]
 struct TargetToggleReq {
-    target: TargetId,
+    target: String,
     enabled: bool,
 }
 async fn set_target_enabled(State(s): State<Arc<AppState>>, Json(r): Json<TargetToggleReq>) -> Result<Json<()>, (StatusCode, String)> {
+    let target: TargetId = r.target.parse().map_err(err500)?;
     let store = s.open_store()?;
     let mut cfg = store.load_config().map_err(err500)?;
     if r.enabled {
-        if !cfg.targets.contains(&r.target) {
-            cfg.targets.push(r.target);
+        if !cfg.targets.contains(&target) {
+            cfg.targets.push(target);
         }
     } else {
-        cfg.targets.retain(|t| *t != r.target);
+        cfg.targets.retain(|t| *t != target);
     }
     store.save_config(&cfg).map_err(err500)?;
     Ok(Json(()))
@@ -594,7 +598,7 @@ async fn api_read_file_preview(Json(r): Json<PathReq>) -> Result<Json<String>, (
 async fn api_open_path_in_os(Json(r): Json<PathReq>) -> Result<Json<()>, (StatusCode, String)> {
     #[cfg(target_os = "windows")]
     let mut cmd = {
-        let mut c = std::process::Command::new("cmd");
+        let mut c = specbox_core::hidden_command("cmd");
         c.args(["/C", "start", "", &r.path]);
         c
     };
@@ -973,4 +977,55 @@ async fn api_import_encrypted_vault(State(s): State<Arc<AppState>>, Json(r): Jso
 struct ArenaReq { req_a: AgentRunRequest, req_b: AgentRunRequest }
 async fn api_run_agent_arena(State(s): State<Arc<AppState>>, Json(r): Json<ArenaReq>) -> Result<Json<ArenaResult>, (StatusCode, String)> {
     Ok(Json(run_agent_arena(&s.open_store()?, &r.req_a, &r.req_b).map_err(err500)?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NpxSkillReq {
+    #[serde(alias = "package")]
+    pkg: String,
+    name: Option<String>,
+}
+async fn api_install_skill_npx(State(s): State<Arc<AppState>>, Json(r): Json<NpxSkillReq>) -> Result<Json<String>, (StatusCode, String)> {
+    let (name, _) = install_skill_from_npx(&s.open_store()?, &r.pkg, r.name.as_deref()).map_err(err500)?;
+    Ok(Json(name))
+}
+
+#[derive(Serialize)]
+struct SkillsSettingsDto {
+    skills_dir: String,
+    central_skills_dir: Option<String>,
+    skill_sync_mode: SkillSyncMode,
+}
+async fn api_get_skills_settings(State(s): State<Arc<AppState>>) -> Result<Json<SkillsSettingsDto>, (StatusCode, String)> {
+    let store = s.open_store()?;
+    let cfg = store.load_config().map_err(err500)?;
+    Ok(Json(SkillsSettingsDto {
+        skills_dir: store.skills_dir().display().to_string(),
+        central_skills_dir: cfg.central_skills_dir.map(|p| p.display().to_string()),
+        skill_sync_mode: cfg.skill_sync_mode,
+    }))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SetSkillsSettingsReq {
+    central_skills_dir: Option<String>,
+    skill_sync_mode: Option<SkillSyncMode>,
+}
+async fn api_set_skills_settings(State(s): State<Arc<AppState>>, Json(r): Json<SetSkillsSettingsReq>) -> Result<Json<()>, (StatusCode, String)> {
+    let store = s.open_store()?;
+    let mut cfg = store.load_config().map_err(err500)?;
+    cfg.central_skills_dir = r
+        .central_skills_dir
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from);
+    if let Some(m) = r.skill_sync_mode {
+        cfg.skill_sync_mode = m;
+    }
+    if let Some(ref d) = cfg.central_skills_dir {
+        std::fs::create_dir_all(d).map_err(err500)?;
+    }
+    store.save_config(&cfg).map_err(err500)?;
+    Ok(Json(()))
 }

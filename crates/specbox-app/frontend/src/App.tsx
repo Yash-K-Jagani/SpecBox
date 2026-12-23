@@ -81,6 +81,8 @@ import type {
   SdkLanguage,
   SecurityFinding,
   SkillEntry,
+  SkillSyncMode,
+  SkillsSettings,
   SnapshotInfo,
   StatusDto,
   TargetId,
@@ -270,6 +272,11 @@ export default function App() {
   const [runnerHistory, setRunnerHistory] = useState<
     { prompt: string; model: string; response: string; ms: number }[]
   >([]);
+  const [npxSkillPkg, setNpxSkillPkg] = useState("");
+  const [npxInstalling, setNpxInstalling] = useState(false);
+  const [skillsSettings, setSkillsSettings] = useState<SkillsSettings | null>(null);
+  const [centralSkillsInput, setCentralSkillsInput] = useState("");
+  const [syncModeInput, setSyncModeInput] = useState<SkillSyncMode>("symlink-or-copy");
 
   // Forms
   const [mcpName, setMcpName] = useState("");
@@ -389,6 +396,11 @@ export default function App() {
       api.getTelemetry().then(setTelemetry).catch(() => {});
       api.discoverLocalModels().then(setLocalModels).catch(() => {});
       api.listSchedules().then(setSchedules).catch(() => {});
+      api.getSkillsSettings().then((ss) => {
+        setSkillsSettings(ss);
+        setCentralSkillsInput(ss.central_skills_dir ?? "");
+        setSyncModeInput(ss.skill_sync_mode);
+      }).catch(() => {});
     } catch (e) {
       notify(String(e), "app", "error");
     }
@@ -1327,7 +1339,74 @@ export default function App() {
                         }}
                         className="px-3.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold cursor-pointer"
                       >
-                        Add Agent
+                      Add Agent
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="t3-card rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs text-zinc-300">
+                      <span className="font-semibold">{agents.filter((a) => a.enabled).length}</span> / {agents.length} agents enabled ·{" "}
+                      <span className="text-emerald-400">{agents.filter((a) => a.detected).length} detected</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        onClick={async () => {
+                          try {
+                            for (const a of agents) {
+                              const next = a.detected;
+                              if (a.enabled !== next) {
+                                if (a.is_custom) await api.setCustomTargetEnabled(a.id, next);
+                                else await api.setTargetEnabled(a.id as TargetId, next);
+                              }
+                            }
+                            notify("Enabled all detected coding agents", "agent", "ok");
+                            refresh();
+                          } catch (e) {
+                            notify(String(e), "agent", "error");
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-md bg-[#1c1c21] hover:bg-[#25252c] border border-[#2a2a32] text-xs cursor-pointer"
+                      >
+                        Enable Detected
+                      </button>
+                      <button
+                        onClick={async () => {
+                          try {
+                            for (const a of agents) {
+                              if (!a.enabled) {
+                                if (a.is_custom) await api.setCustomTargetEnabled(a.id, true);
+                                else await api.setTargetEnabled(a.id as TargetId, true);
+                              }
+                            }
+                            notify("Enabled all coding agents", "agent", "ok");
+                            refresh();
+                          } catch (e) {
+                            notify(String(e), "agent", "error");
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-md bg-[#1c1c21] hover:bg-[#25252c] border border-[#2a2a32] text-xs cursor-pointer"
+                      >
+                        Enable All
+                      </button>
+                      <button
+                        onClick={async () => {
+                          try {
+                            for (const a of agents) {
+                              if (a.enabled) {
+                                if (a.is_custom) await api.setCustomTargetEnabled(a.id, false);
+                                else await api.setTargetEnabled(a.id as TargetId, false);
+                              }
+                            }
+                            notify("Disabled all coding agents", "agent", "info");
+                            refresh();
+                          } catch (e) {
+                            notify(String(e), "agent", "error");
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-md bg-[#1c1c21] hover:bg-[#25252c] border border-[#2a2a32] text-xs cursor-pointer"
+                      >
+                        Disable All
                       </button>
                     </div>
                   </div>
@@ -1395,12 +1474,17 @@ export default function App() {
                             )}
                             <button
                               onClick={async () => {
-                                if (a.is_custom) {
-                                  await api.setCustomTargetEnabled(a.id, !a.enabled);
-                                } else {
-                                  await api.setTargetEnabled(a.id as TargetId, !a.enabled);
+                                try {
+                                  if (a.is_custom) {
+                                    await api.setCustomTargetEnabled(a.id, !a.enabled);
+                                  } else {
+                                    await api.setTargetEnabled(a.id as TargetId, !a.enabled);
+                                  }
+                                  notify(`${a.display_name} ${!a.enabled ? "enabled" : "disabled"}`, "agent", "ok");
+                                  refresh();
+                                } catch (e) {
+                                  notify(`Failed to toggle ${a.display_name}: ${String(e)}`, "agent", "error");
                                 }
-                                refresh();
                               }}
                               className={`px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer border ${
                                 a.enabled
@@ -2846,22 +2930,93 @@ export default function App() {
                         <button
                           onClick={async () => {
                             if (!gitSkillUrl.trim()) return;
-                            const installed = await api.installSkillGit(
-                              gitSkillUrl.trim(),
-                              gitSkillPath.trim() || null,
-                              null
-                            );
-                            setGitSkillUrl("");
-                            setGitSkillPath("");
-                            setSelectedSkill(installed);
-                            notify(`Installed skill '${installed}'`, "skill", "ok");
-                            refresh();
+                            try {
+                              const installed = await api.installSkillGit(
+                                gitSkillUrl.trim(),
+                                gitSkillPath.trim() || null,
+                                null
+                              );
+                              setGitSkillUrl("");
+                              setGitSkillPath("");
+                              setSelectedSkill(installed);
+                              notify(`Installed skill '${installed}'`, "skill", "ok");
+                              refresh();
+                            } catch (e) {
+                              notify(String(e), "skill", "error");
+                            }
                           }}
                           className="px-3 py-1.5 rounded-lg bg-[#1c1c21] border border-[#2a2a32] text-xs cursor-pointer"
                         >
                           Install
                         </button>
                       </div>
+                      <div className="flex gap-2">
+                        <input
+                          value={npxSkillPkg}
+                          onChange={(e) => setNpxSkillPkg(e.target.value)}
+                          placeholder="Install via npx (e.g. owner/repo or @pkg/skill)"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs flex-1 font-mono"
+                        />
+                        <button
+                          disabled={npxInstalling || !npxSkillPkg.trim()}
+                          onClick={async () => {
+                            setNpxInstalling(true);
+                            try {
+                              const installed = await api.installSkillNpx(npxSkillPkg.trim(), null);
+                              setNpxSkillPkg("");
+                              setSelectedSkill(installed);
+                              notify(`Installed skill '${installed}' via npx`, "skill", "ok");
+                              refresh();
+                            } catch (e) {
+                              notify(`npx install failed: ${String(e)}`, "skill", "error");
+                            } finally {
+                              setNpxInstalling(false);
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 text-xs font-semibold cursor-pointer"
+                        >
+                          {npxInstalling ? "Installing..." : "npx Install"}
+                        </button>
+                      </div>
+                      {skillsSettings && (
+                        <div className="pt-2 border-t border-[#222227] space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px] text-zinc-400">
+                            <span>Central Skills Folder (all AI agents link here)</span>
+                            <button
+                              onClick={() => api.openPathInOs(skillsSettings.skills_dir)}
+                              className="text-sky-300 hover:underline cursor-pointer"
+                            >
+                              Open Folder
+                            </button>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            <input
+                              value={centralSkillsInput}
+                              onChange={(e) => setCentralSkillsInput(e.target.value)}
+                              placeholder={skillsSettings.skills_dir}
+                              className="px-2 py-1 rounded bg-[#0b0b0d] border border-[#25252b] text-[11px] font-mono flex-1 min-w-36"
+                            />
+                            <select
+                              value={syncModeInput}
+                              onChange={(e) => setSyncModeInput(e.target.value as SkillSyncMode)}
+                              className="px-2 py-1 rounded bg-[#0b0b0d] border border-[#25252b] text-[11px]"
+                            >
+                              <option value="symlink-or-copy">Symlink (Single Folder)</option>
+                              <option value="copy">Copy</option>
+                            </select>
+                            <button
+                              onClick={async () => {
+                                await api.setSkillsSettings(centralSkillsInput.trim() || null, syncModeInput);
+                                notify("Saved central skills folder settings", "skill", "ok");
+                                refresh();
+                              }}
+                              className="px-2.5 py-1 rounded bg-[#1c1c21] border border-[#2a2a32] text-[11px] cursor-pointer"
+                            >
+                              Save
+                            </button>
+                          </div>
+                        </div>
+                      )}
                       <div className="flex flex-wrap gap-1.5 pt-1">
                         {SKILL_CATALOG.map((preset) => {
                           const exists = skills.some((s) => s.name === preset.name);

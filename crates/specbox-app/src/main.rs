@@ -8,7 +8,7 @@ use specbox_core::{
     analyze_context_budget, backup_init, backup_pull, backup_push, backup_status, check_drift,
     compute_telemetry, detect_environments, detect_workspace_sdks,
     doctor, export_bundle, import_bundle, import_from_targets,
-    inspect_agents, install_skill_from_git, list_secret_keys, list_snapshots, load_audit_log,
+    inspect_agents, install_skill_from_git, install_skill_from_npx, list_secret_keys, list_snapshots, load_audit_log,
     load_environments, load_evals, load_guardrails, load_hooks, load_schedules, load_sdks,
     load_tools_cache, load_workflows, preview_sync_diffs, probe_mcp, pull_ollama_model,
     remove_eval, remove_hook, remove_sandbox, remove_schedule, remove_sdk, remove_secret,
@@ -20,7 +20,7 @@ use specbox_core::{
     McpConfigFormat, McpServer, MemoryEntry, MemoryScope, PortableBundle, ProbeResult, Profile,
     ProfileComparison, ProjectScanReport, RemoteRegistryItem, RuleEntry, SandboxActionResult,
     SandboxEnv, ScheduleRunResult, ScheduledJob, SdkEntry, SdkLanguage, SecurityFinding,
-    SkillEntry, SnapshotInfo, Store, TargetId, TelemetrySummary, ToolCallResult, ToolWorkflow,
+    SkillEntry, SkillSyncMode, SnapshotInfo, Store, TargetId, TelemetrySummary, ToolCallResult, ToolWorkflow,
     WorkflowRunResult,
 };
 
@@ -390,7 +390,8 @@ fn list_targets() -> Result<Vec<TargetInfoDto>, String> {
 }
 
 #[tauri::command]
-fn set_target_enabled(target: TargetId, enabled: bool) -> Result<(), String> {
+fn set_target_enabled(target: String, enabled: bool) -> Result<(), String> {
+    let target: TargetId = target.parse().map_err(|e: specbox_core::SpecBoxError| e.to_string())?;
     let store = open_store()?;
     let mut cfg = store.load_config().map_err(|e| e.to_string())?;
     if enabled {
@@ -550,7 +551,7 @@ fn read_file_preview(path: String) -> Result<String, String> {
 fn open_path_in_os(path: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let mut cmd = {
-        let mut c = std::process::Command::new("cmd");
+        let mut c = specbox_core::hidden_command("cmd");
         c.args(["/C", "start", "", &path]);
         c
     };
@@ -980,6 +981,50 @@ fn run_agent_arena(req_a: AgentRunRequest, req_b: AgentRunRequest) -> Result<Are
     specbox_core::run_agent_arena(&open_store()?, &req_a, &req_b).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn install_skill_npx(pkg: String, name: Option<String>) -> Result<String, String> {
+    let (skill_name, _) =
+        install_skill_from_npx(&open_store()?, &pkg, name.as_deref()).map_err(|e| e.to_string())?;
+    Ok(skill_name)
+}
+
+#[derive(Serialize)]
+struct SkillsSettingsDto {
+    skills_dir: String,
+    central_skills_dir: Option<String>,
+    skill_sync_mode: SkillSyncMode,
+}
+
+#[tauri::command]
+fn get_skills_settings() -> Result<SkillsSettingsDto, String> {
+    let store = open_store()?;
+    let cfg = store.load_config().map_err(|e| e.to_string())?;
+    Ok(SkillsSettingsDto {
+        skills_dir: store.skills_dir().display().to_string(),
+        central_skills_dir: cfg.central_skills_dir.map(|p| p.display().to_string()),
+        skill_sync_mode: cfg.skill_sync_mode,
+    })
+}
+
+#[tauri::command]
+fn set_skills_settings(
+    central_skills_dir: Option<String>,
+    skill_sync_mode: Option<SkillSyncMode>,
+) -> Result<(), String> {
+    let store = open_store()?;
+    let mut cfg = store.load_config().map_err(|e| e.to_string())?;
+    cfg.central_skills_dir = central_skills_dir
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from);
+    if let Some(m) = skill_sync_mode {
+        cfg.skill_sync_mode = m;
+    }
+    if let Some(ref d) = cfg.central_skills_dir {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    store.save_config(&cfg).map_err(|e| e.to_string())
+}
+
 fn main() {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
@@ -1138,6 +1183,9 @@ fn main() {
             export_encrypted_vault,
             import_encrypted_vault,
             run_agent_arena,
+            install_skill_npx,
+            get_skills_settings,
+            set_skills_settings,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpecBox desktop app");
