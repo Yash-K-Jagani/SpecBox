@@ -734,3 +734,37 @@ fn test_skills_migration_and_starter_pack_roundtrip() {
     assert_eq!(imported, 4);
     assert!(s2.load_mcps().unwrap().servers.contains_key("m-a"));
 }
+
+#[test]
+fn test_resource_graph_and_prompt_studio() {
+    use specbox_core::{
+        build_resource_graph, load_prompts, render_prompt, save_prompt, McpServer, PromptTemplate,
+    };
+
+    let tmp = TempDir::new().unwrap();
+    let store = Store::init(tmp.path().join("s")).unwrap();
+    store.upsert_mcp("gh", McpServer {
+        enabled: true,
+        description: None,
+        command: Some("npx".into()),
+        args: vec![],
+        env: BTreeMap::from([("GITHUB_TOKEN".into(), "${secret:GITHUB_TOKEN}".into())]),
+        url: None,
+        headers: BTreeMap::new(),
+        targets: None,
+    }).unwrap();
+
+    let graph = build_resource_graph(&store).unwrap();
+    assert!(graph.secret_usage.get("GITHUB_TOKEN").unwrap().contains(&"mcp:gh".to_string()));
+
+    save_prompt(&store, PromptTemplate {
+        id: "p1".into(),
+        name: "Code Reviewer".into(),
+        description: "Strict review".into(),
+        body: "Review {{lang}} code carefully.".into(),
+        tags: vec!["review".into()],
+    }).unwrap();
+    assert_eq!(load_prompts(&store).unwrap().len(), 1);
+    let rendered = render_prompt("Review {{lang}} code.", &BTreeMap::from([("lang".into(), "Rust".into())]));
+    assert_eq!(rendered, "Review Rust code.");
+}

@@ -475,3 +475,18 @@ export interface SkillsSettings {
   central_skills_dir?: string | null;
   skill_sync_mode: SkillSyncMode;
 }
+
+export interface ResourceGraph {
+  mcp_usage: Record<string, string[]>;
+  secret_usage: Record<string, string[]>;
+  skill_usage: Record<string, string[]>;
+  rule_usage: Record<string, string[]>;
+}
+
+export interface PromptTemplate {
+  id: string;
+  name: string;
+  description: string;
+  body: string;
+  tags: string[];
+}

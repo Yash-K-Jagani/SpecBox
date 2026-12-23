@@ -1,9 +1,19 @@
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 use crate::error::Result;
 use crate::guardrails::load_audit_log;
 use crate::store::Store;
+
+fn telemetry_cache() -> &'static Mutex<HashMap<PathBuf, (Option<SystemTime>, u64, TelemetrySummary)>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Option<SystemTime>, u64, TelemetrySummary)>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct McpTelemetryStat {
@@ -35,8 +45,20 @@ fn percentile_95(sorted: &[u64]) -> u64 {
     sorted[idx.saturating_sub(1).min(sorted.len() - 1)]
 }
 
-/// Aggregates `audit.jsonl` into per-MCP reliability and p50/p95 latency telemetry.
+/// Aggregates `audit.jsonl` into per-MCP reliability and p50/p95 latency telemetry (mtime-cached).
 pub fn compute_telemetry(store: &Store) -> Result<TelemetrySummary> {
+    let audit_path = store.root().join("audit.jsonl");
+    let (mtime, len) = match fs::metadata(&audit_path) {
+        Ok(m) => (m.modified().ok(), m.len()),
+        Err(_) => (None, 0),
+    };
+    if let Ok(guard) = telemetry_cache().lock() {
+        if let Some((cm, cl, val)) = guard.get(&audit_path) {
+            if *cm == mtime && *cl == len {
+                return Ok(val.clone());
+            }
+        }
+    }
     let entries = load_audit_log(store, 0)?;
     let mut total_calls = 0usize;
     let mut ok_count = 0usize;
@@ -92,7 +114,7 @@ pub fn compute_telemetry(store: &Store) -> Result<TelemetrySummary> {
     }
     by_mcp.sort_by(|a, b| b.calls.cmp(&a.calls));
 
-    Ok(TelemetrySummary {
+    let summary = TelemetrySummary {
         total_calls,
         ok_count,
         error_count,
@@ -100,5 +122,9 @@ pub fn compute_telemetry(store: &Store) -> Result<TelemetrySummary> {
         avg_latency_ms,
         p95_latency_ms,
         by_mcp,
-    })
+    };
+    if let Ok(mut guard) = telemetry_cache().lock() {
+        guard.insert(audit_path, (mtime, len, summary.clone()));
+    }
+    Ok(summary)
 }

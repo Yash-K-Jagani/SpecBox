@@ -24,7 +24,9 @@ import type {
   Profile,
   ProfileComparison,
   ProjectScanReport,
+  PromptTemplate,
   RemoteRegistryItem,
+  ResourceGraph,
   RuleEntry,
   SandboxActionResult,
   SandboxEnv,
@@ -335,4 +337,9 @@ export const api = {
     invoke<string>("export_starter_pack", { profileName }),
   importStarterPack: (jsonStr: string) =>
     invoke<number>("import_starter_pack", { jsonStr }),
+  getResourceGraph: () => invoke<ResourceGraph>("get_resource_graph"),
+  listPrompts: () => invoke<PromptTemplate[]>("list_prompts"),
+  savePrompt: (prompt: PromptTemplate) => invoke<void>("save_prompt", { prompt }),
+  deletePrompt: (id: string) => invoke<void>("delete_prompt", { id }),
+  detectEnvsFresh: () => invoke<EnvDiscoveryReport>("detect_envs_fresh"),
 };

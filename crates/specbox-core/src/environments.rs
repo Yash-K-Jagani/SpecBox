@@ -99,24 +99,49 @@ pub fn remove_sandbox(store: &Store, id: &str) -> Result<()> {
 fn find_on_path(bin: &str) -> Option<String> {
     let path_var = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path_var) {
+        #[cfg(windows)]
+        {
+            for ext in ["exe", "cmd", "bat"] {
+                let with_ext = dir.join(format!("{bin}.{ext}"));
+                if with_ext.is_file() {
+                    return Some(with_ext.display().to_string());
+                }
+            }
+        }
         let candidate = dir.join(bin);
         if candidate.is_file() {
-            return Some(bin.to_string());
-        }
-        #[cfg(windows)]
-        for ext in ["exe", "cmd", "bat"] {
-            let with_ext = dir.join(format!("{bin}.{ext}"));
-            if with_ext.is_file() {
-                return Some(format!("{bin}.{ext}"));
-            }
+            return Some(candidate.display().to_string());
         }
     }
     None
 }
 
-/// Detects installed dev runtimes & programming language toolchains
-/// and discovers local Docker containers / WSL distros (fast PATH pre-check + Windows `.cmd` support).
+fn env_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, EnvDiscoveryReport)>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<Option<(std::time::Instant, EnvDiscoveryReport)>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// Returns cached runtime & sandbox discovery (30s TTL) for instant warm calls.
 pub fn detect_environments() -> EnvDiscoveryReport {
+    if let Ok(guard) = env_cache().lock() {
+        if let Some((ts, rep)) = guard.as_ref() {
+            if ts.elapsed().as_secs() < 30 {
+                return rep.clone();
+            }
+        }
+    }
+    let rep = detect_environments_fresh();
+    if let Ok(mut guard) = env_cache().lock() {
+        *guard = Some((std::time::Instant::now(), rep.clone()));
+    }
+    rep
+}
+
+/// Probes installed dev runtimes & programming language toolchains
+/// and discovers local Docker containers / WSL distros (fast PATH pre-check + Windows `.cmd` support).
+pub fn detect_environments_fresh() -> EnvDiscoveryReport {
     let checks = [
         ("git", &["--version"][..]),
         ("node", &["--version"][..]),

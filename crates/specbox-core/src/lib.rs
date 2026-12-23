@@ -14,8 +14,10 @@ pub mod mcp_server;
 pub mod models;
 pub mod probe;
 pub mod process_util;
+pub mod prompts;
 pub mod proxy;
 pub mod registry;
+pub mod resource_graph;
 pub mod scanner;
 pub mod scheduler;
 pub mod sdks;
@@ -42,10 +44,12 @@ pub use budget::{analyze_context_budget, compare_profiles, BudgetItem, ContextBu
 pub use ci::{run_ci_gate, CiCheck, CiGateReport};
 pub use local_models::{discover_local_models, pull_ollama_model, LocalBackendStatus, LocalInferenceReport, LocalModelInfo};
 pub use environments::{
-    detect_environments, load_environments, remove_sandbox, run_sandbox_action, upsert_sandbox,
-    DetectedRuntime, EnvDiscoveryReport, EnvKind, EnvironmentStore, SandboxActionResult,
-    SandboxEnv,
+    detect_environments, detect_environments_fresh, load_environments, remove_sandbox,
+    run_sandbox_action, upsert_sandbox, DetectedRuntime, EnvDiscoveryReport, EnvKind,
+    EnvironmentStore, SandboxActionResult, SandboxEnv,
 };
+pub use prompts::{load_prompts, remove_prompt, render_prompt, save_prompt, PromptTemplate};
+pub use resource_graph::{build_resource_graph, ResourceGraph, ResourceLink};
 pub use guardrails::{
     append_audit_log, evaluate_tool_policy, load_audit_log, load_guardrails, make_audit_entry,
     redact_sensitive_output, save_guardrails, AuditEntry, GuardrailsConfig, PolicyDecision,

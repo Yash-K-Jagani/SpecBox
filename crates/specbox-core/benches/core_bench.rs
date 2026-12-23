@@ -4,7 +4,9 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 
 use specbox_core::{
-    detect_environments, preview_sync_diffs, sync_all, McpServer, MemoryScope, Store,
+    analyze_context_budget, append_audit_log, compute_telemetry, detect_environments,
+    lint_rules_and_skills, make_audit_entry, preview_sync_diffs, sync_all, McpServer,
+    MemoryScope, Store,
 };
 
 fn run_bench<F: FnMut()>(name: &str, iters: u32, mut f: F) {
@@ -84,8 +86,36 @@ fn main() {
             .unwrap();
     }
 
-    println!("SpecBox v{} Core Benchmarks", env!("CARGO_PKG_VERSION"));
+    for i in 0..200 {
+        append_audit_log(
+            &store,
+            &make_audit_entry("proxy", &format!("mcp-{}", i % 10), "read", "ok", 10 + (i % 50) as u64, "ok"),
+        )
+        .unwrap();
+    }
+
+    println!("SpecBox v{} Core Benchmarks (Post-Optimization)", env!("CARGO_PKG_VERSION"));
     println!("{}", "-".repeat(96));
+
+    run_bench("load_config (cached)", 500, || {
+        black_box(store.load_config().unwrap());
+    });
+
+    run_bench("load_mcps (cached)", 500, || {
+        black_box(store.load_mcps().unwrap());
+    });
+
+    run_bench("compute_telemetry (cached)", 500, || {
+        black_box(compute_telemetry(&store).unwrap());
+    });
+
+    run_bench("analyze_context_budget", 100, || {
+        black_box(analyze_context_budget(&store, None).unwrap());
+    });
+
+    run_bench("lint_rules_and_skills", 100, || {
+        black_box(lint_rules_and_skills(&store).unwrap());
+    });
 
     run_bench("resolve_bundle (10m/5s/5r/20mem)", 100, || {
         black_box(store.resolve_bundle(None).unwrap());
@@ -103,7 +133,7 @@ fn main() {
         black_box(sync_all(&store, &home, None, false, None).unwrap());
     });
 
-    run_bench("detect_environments (parallel)", 5, || {
+    run_bench("detect_environments (TTL cached)", 50, || {
         black_box(detect_environments());
     });
 }

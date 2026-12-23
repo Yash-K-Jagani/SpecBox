@@ -112,26 +112,27 @@ type TabId =
 
 const NAV_ITEMS: {
   id: TabId;
+  group: "Workspace" | "Stack" | "Infra" | "Ops";
   code: string;
   badgeColor: string;
   label: string;
   sub: string;
 }[] = [
-  { id: "overview", code: "SB", badgeColor: "bg-sky-500/20 text-sky-300", label: "Overview", sub: "control-plane" },
-  { id: "catalog", code: "CT", badgeColor: "bg-fuchsia-500/20 text-fuchsia-300", label: "Catalog", sub: "all presets" },
-  { id: "agents", code: "AG", badgeColor: "bg-emerald-500/20 text-emerald-300", label: "Agents", sub: "10 clients" },
-  { id: "tools", code: "TL", badgeColor: "bg-violet-500/20 text-violet-300", label: "Agent Tools", sub: "mcp tools" },
-  { id: "environments", code: "EN", badgeColor: "bg-blue-500/20 text-blue-300", label: "Environments", sub: "sandboxes & runtimes" },
-  { id: "sdks", code: "SD", badgeColor: "bg-purple-500/20 text-purple-300", label: "SDKs", sub: "ai & mcp sdks" },
-  { id: "mcps", code: "MC", badgeColor: "bg-amber-500/20 text-amber-300", label: "MCPs & Matrix", sub: "servers" },
-  { id: "skills", code: "SK", badgeColor: "bg-teal-500/20 text-teal-300", label: "Skills", sub: "SKILL.md" },
-  { id: "rules", code: "RL", badgeColor: "bg-indigo-500/20 text-indigo-300", label: "Rules", sub: "instructions" },
-  { id: "memory", code: "MM", badgeColor: "bg-cyan-500/20 text-cyan-300", label: "Memory", sub: "persistent" },
-  { id: "profiles", code: "PR", badgeColor: "bg-orange-500/20 text-orange-300", label: "Profiles", sub: "presets" },
-  { id: "secrets", code: "SC", badgeColor: "bg-rose-500/20 text-rose-300", label: "Secrets", sub: "os-keyring" },
-  { id: "snapshots", code: "SN", badgeColor: "bg-zinc-500/20 text-zinc-300", label: "Snapshots", sub: "rollback & git" },
-  { id: "doctor", code: "DR", badgeColor: "bg-lime-500/20 text-lime-300", label: "Doctor", sub: "diagnostics & ci" },
-  { id: "runner", code: "RN", badgeColor: "bg-pink-500/20 text-pink-300", label: "Runner", sub: "agent & local llms" },
+  { id: "overview", group: "Workspace", code: "SB", badgeColor: "bg-sky-500/20 text-sky-300", label: "Overview", sub: "control-plane" },
+  { id: "runner", group: "Workspace", code: "RN", badgeColor: "bg-pink-500/20 text-pink-300", label: "Runner", sub: "agent & llms" },
+  { id: "catalog", group: "Workspace", code: "CT", badgeColor: "bg-fuchsia-500/20 text-fuchsia-300", label: "Catalog", sub: "presets & registry" },
+  { id: "agents", group: "Stack", code: "AG", badgeColor: "bg-emerald-500/20 text-emerald-300", label: "Agents", sub: "10 clients" },
+  { id: "mcps", group: "Stack", code: "MC", badgeColor: "bg-amber-500/20 text-amber-300", label: "MCPs & Matrix", sub: "servers" },
+  { id: "tools", group: "Stack", code: "TL", badgeColor: "bg-violet-500/20 text-violet-300", label: "Agent Tools", sub: "playground" },
+  { id: "skills", group: "Stack", code: "SK", badgeColor: "bg-teal-500/20 text-teal-300", label: "Skills", sub: "SKILL.md" },
+  { id: "rules", group: "Stack", code: "RL", badgeColor: "bg-indigo-500/20 text-indigo-300", label: "Rules", sub: "instructions" },
+  { id: "memory", group: "Stack", code: "MM", badgeColor: "bg-cyan-500/20 text-cyan-300", label: "Memory", sub: "persistent" },
+  { id: "environments", group: "Infra", code: "EN", badgeColor: "bg-blue-500/20 text-blue-300", label: "Environments", sub: "sandboxes" },
+  { id: "sdks", group: "Infra", code: "SD", badgeColor: "bg-purple-500/20 text-purple-300", label: "SDKs", sub: "15 languages" },
+  { id: "secrets", group: "Infra", code: "SC", badgeColor: "bg-rose-500/20 text-rose-300", label: "Secrets", sub: "vault & keyring" },
+  { id: "profiles", group: "Ops", code: "PR", badgeColor: "bg-orange-500/20 text-orange-300", label: "Profiles", sub: "presets & A/B" },
+  { id: "snapshots", group: "Ops", code: "SN", badgeColor: "bg-zinc-500/20 text-zinc-300", label: "Snapshots", sub: "rollback & git" },
+  { id: "doctor", group: "Ops", code: "DR", badgeColor: "bg-lime-500/20 text-lime-300", label: "Doctor", sub: "audit & ci" },
 ];
 
 export default function App() {
@@ -724,41 +725,49 @@ export default function App() {
           </div>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-2 space-y-0.5">
-          {NAV_ITEMS.filter((n) =>
-            n.label.toLowerCase().includes(sidebarFilter.trim().toLowerCase())
-          ).map((item) => {
-            const active = tab === item.id;
-            const cnt = countForTab(item.id);
+        <nav className="flex-1 overflow-y-auto px-2 pb-3 space-y-3">
+          {(["Workspace", "Stack", "Infra", "Ops"] as const).map((group) => {
+            const items = NAV_ITEMS.filter(
+              (n) =>
+                n.group === group &&
+                n.label.toLowerCase().includes(sidebarFilter.trim().toLowerCase())
+            );
+            if (items.length === 0) return null;
             return (
-              <button
-                key={item.id}
-                onClick={() => setTab(item.id)}
-                className={`w-full text-left px-2.5 py-2 rounded-lg transition-colors cursor-pointer flex items-center justify-between gap-2 ${
-                  active
-                    ? "bg-[#1a1a1f] text-zinc-100"
-                    : "text-zinc-400 hover:bg-[#141418] hover:text-zinc-200"
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded ${item.badgeColor}`}
-                    >
-                      {item.code}
-                    </span>
-                    <span className="text-[13px] font-medium truncate">{item.label}</span>
-                  </div>
-                  <div className="text-[11px] text-zinc-500 font-mono pl-7 truncate">
-                    {item.sub}
-                  </div>
+              <div key={group} className="space-y-0.5">
+                <div className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-600">
+                  {group}
                 </div>
-                {cnt !== null && (
-                  <span className="text-[11px] font-mono text-zinc-500 shrink-0">
-                    {cnt}
-                  </span>
-                )}
-              </button>
+                {items.map((item) => {
+                  const active = tab === item.id;
+                  const cnt = countForTab(item.id);
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => setTab(item.id)}
+                      className={`w-full text-left px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                        active
+                          ? "bg-[#1a1a22] text-zinc-100 ring-1 ring-[#2e2e38]"
+                          : "text-zinc-400 hover:bg-[#141418] hover:text-zinc-200"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className={`text-[9px] font-mono font-semibold px-1.5 py-0.5 rounded shrink-0 ${item.badgeColor}`}
+                        >
+                          {item.code}
+                        </span>
+                        <span className="text-[13px] font-medium truncate">{item.label}</span>
+                      </div>
+                      {cnt !== null && (
+                        <span className="text-[10px] font-mono text-zinc-500 shrink-0">
+                          {cnt}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
             );
           })}
         </nav>

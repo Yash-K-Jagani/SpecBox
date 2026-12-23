@@ -1,7 +1,33 @@
 use chrono::Utc;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
+
+type CacheEntry<T> = (Option<SystemTime>, u64, T);
+
+fn file_stamp(path: &Path) -> (Option<SystemTime>, u64) {
+    match fs::metadata(path) {
+        Ok(m) => (m.modified().ok(), m.len()),
+        Err(_) => (None, 0),
+    }
+}
+
+fn config_cache() -> &'static Mutex<HashMap<PathBuf, CacheEntry<GlobalConfig>>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CacheEntry<GlobalConfig>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn mcps_cache() -> &'static Mutex<HashMap<PathBuf, CacheEntry<McpRegistry>>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CacheEntry<McpRegistry>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn memory_cache() -> &'static Mutex<HashMap<PathBuf, CacheEntry<MemoryStore>>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, CacheEntry<MemoryStore>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 use crate::error::{Result, SpecBoxError};
 use crate::models::{
@@ -113,13 +139,31 @@ impl Store {
     // --- Global Config ---
 
     pub fn load_config(&self) -> Result<GlobalConfig> {
-        let raw = fs::read_to_string(self.config_path())?;
-        Ok(toml::from_str(&raw)?)
+        let path = self.config_path();
+        let (mtime, len) = file_stamp(&path);
+        if let Ok(guard) = config_cache().lock() {
+            if let Some((cm, cl, val)) = guard.get(&path) {
+                if *cm == mtime && *cl == len {
+                    return Ok(val.clone());
+                }
+            }
+        }
+        let raw = fs::read_to_string(&path)?;
+        let cfg: GlobalConfig = toml::from_str(&raw)?;
+        if let Ok(mut guard) = config_cache().lock() {
+            guard.insert(path, (mtime, len, cfg.clone()));
+        }
+        Ok(cfg)
     }
 
     pub fn save_config(&self, cfg: &GlobalConfig) -> Result<()> {
+        let path = self.config_path();
         let raw = toml::to_string_pretty(cfg)?;
-        fs::write(self.config_path(), raw)?;
+        fs::write(&path, raw)?;
+        let (mtime, len) = file_stamp(&path);
+        if let Ok(mut guard) = config_cache().lock() {
+            guard.insert(path, (mtime, len, cfg.clone()));
+        }
         Ok(())
     }
 
@@ -252,13 +296,30 @@ impl Store {
         if !path.exists() {
             return Ok(McpRegistry::default());
         }
-        let raw = fs::read_to_string(path)?;
-        Ok(toml::from_str(&raw)?)
+        let (mtime, len) = file_stamp(&path);
+        if let Ok(guard) = mcps_cache().lock() {
+            if let Some((cm, cl, val)) = guard.get(&path) {
+                if *cm == mtime && *cl == len {
+                    return Ok(val.clone());
+                }
+            }
+        }
+        let raw = fs::read_to_string(&path)?;
+        let reg: McpRegistry = toml::from_str(&raw)?;
+        if let Ok(mut guard) = mcps_cache().lock() {
+            guard.insert(path, (mtime, len, reg.clone()));
+        }
+        Ok(reg)
     }
 
     pub fn save_mcps(&self, registry: &McpRegistry) -> Result<()> {
+        let path = self.mcps_path();
         let raw = toml::to_string_pretty(registry)?;
-        fs::write(self.mcps_path(), raw)?;
+        fs::write(&path, raw)?;
+        let (mtime, len) = file_stamp(&path);
+        if let Ok(mut guard) = mcps_cache().lock() {
+            guard.insert(path, (mtime, len, registry.clone()));
+        }
         Ok(())
     }
 
@@ -507,13 +568,30 @@ impl Store {
         if !path.exists() {
             return Ok(MemoryStore::default());
         }
-        let raw = fs::read_to_string(path)?;
-        Ok(toml::from_str(&raw)?)
+        let (mtime, len) = file_stamp(&path);
+        if let Ok(guard) = memory_cache().lock() {
+            if let Some((cm, cl, val)) = guard.get(&path) {
+                if *cm == mtime && *cl == len {
+                    return Ok(val.clone());
+                }
+            }
+        }
+        let raw = fs::read_to_string(&path)?;
+        let mem: MemoryStore = toml::from_str(&raw)?;
+        if let Ok(mut guard) = memory_cache().lock() {
+            guard.insert(path, (mtime, len, mem.clone()));
+        }
+        Ok(mem)
     }
 
     pub fn save_memories(&self, store: &MemoryStore) -> Result<()> {
+        let path = self.memory_path();
         let raw = toml::to_string_pretty(store)?;
-        fs::write(self.memory_path(), raw)?;
+        fs::write(&path, raw)?;
+        let (mtime, len) = file_stamp(&path);
+        if let Ok(mut guard) = memory_cache().lock() {
+            guard.insert(path, (mtime, len, store.clone()));
+        }
         Ok(())
     }
 

@@ -5,20 +5,20 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use specbox_core::{
-    analyze_context_budget, auto_fix_plaintext_secrets, backup_init, backup_pull, backup_push, backup_status, check_drift,
-    compute_telemetry, detect_environments, detect_workspace_sdks,
+    analyze_context_budget, auto_fix_plaintext_secrets, backup_init, backup_pull, backup_push, backup_status, build_resource_graph, check_drift,
+    compute_telemetry, detect_environments, detect_environments_fresh, detect_workspace_sdks,
     doctor, export_bundle, import_bundle, import_from_targets,
     inspect_agents, install_skill_from_git, install_skill_from_npx, list_secret_keys, list_snapshots, load_audit_log,
-    load_environments, load_evals, load_guardrails, load_hooks, load_schedules, load_sdks,
+    load_environments, load_evals, load_guardrails, load_hooks, load_prompts, load_schedules, load_sdks,
     load_tools_cache, load_workflows, preview_sync_diffs, probe_mcp, pull_ollama_model,
-    remove_eval, remove_hook, remove_sandbox, remove_schedule, remove_sdk, remove_secret,
+    remove_eval, remove_hook, remove_prompt, remove_sandbox, remove_schedule, remove_sdk, remove_secret,
     remove_workflow, rollback_snapshot, run_eval_suite, run_sandbox_action, run_workflow_by_id,
     save_tools_cache_entry, security_audit, set_secret, sync_all, upsert_sandbox, upsert_sdk,
     AgentRunRequest, AgentRunResult, AgentStatus, ArenaResult, AuditEntry, BackupStatus,
     CiGateReport, ContextBudgetReport, CustomTarget, DriftItem, EnvDiscoveryReport, EnvKind,
     EvalCase, EvalResult, FileDiff, GuardrailsConfig, HookRule, LintReport, LocalInferenceReport,
     McpConfigFormat, McpServer, MemoryEntry, MemoryScope, PortableBundle, ProbeResult, Profile,
-    ProfileComparison, ProjectScanReport, RemoteRegistryItem, RuleEntry, SandboxActionResult,
+    ProfileComparison, ProjectScanReport, PromptTemplate, RemoteRegistryItem, ResourceGraph, RuleEntry, SandboxActionResult,
     SandboxEnv, ScheduleRunResult, ScheduledJob, SdkEntry, SdkLanguage, SecurityFinding,
     SkillEntry, SkillSyncMode, SnapshotInfo, StarterPack, Store, TargetId, TelemetrySummary, ToolCallResult, ToolWorkflow,
     WorkflowRunResult,
@@ -1050,6 +1050,31 @@ fn import_starter_pack(json_str: String) -> Result<usize, String> {
     specbox_core::import_starter_pack(&open_store()?, pack).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn get_resource_graph() -> Result<ResourceGraph, String> {
+    build_resource_graph(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_prompts() -> Result<Vec<PromptTemplate>, String> {
+    load_prompts(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_prompt(prompt: PromptTemplate) -> Result<(), String> {
+    specbox_core::save_prompt(&open_store()?, prompt).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_prompt(id: String) -> Result<(), String> {
+    remove_prompt(&open_store()?, &id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn detect_envs_fresh() -> EnvDiscoveryReport {
+    detect_environments_fresh()
+}
+
 fn main() {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
@@ -1215,6 +1240,11 @@ fn main() {
             auto_fix_secrets,
             export_starter_pack,
             import_starter_pack,
+            get_resource_graph,
+            list_prompts,
+            save_prompt,
+            delete_prompt,
+            detect_envs_fresh,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpecBox desktop app");
