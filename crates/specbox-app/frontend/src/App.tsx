@@ -177,7 +177,9 @@ export default function App() {
 
   // Sub-states
   const [mcpView, setMcpView] = useState<"list" | "matrix">("list");
-  const [skillView, setSkillView] = useState<"editor" | "matrix">("editor");
+  const [skillView, setSkillView] = useState<"editor" | "matrix" | "install" | "settings">("editor");
+  const [skillSearch, setSkillSearch] = useState("");
+  const [skillFilter, setSkillFilter] = useState<"all" | "enabled" | "disabled">("all");
   const [ruleView, setRuleView] = useState<"editor" | "matrix">("editor");
   const [skillTargets, setSkillTargets] = useState<Record<string, TargetId[]>>({});
   const [ruleTargets, setRuleTargets] = useState<Record<string, TargetId[]>>({});
@@ -2849,185 +2851,338 @@ export default function App() {
                 </div>
               )}
 
-              {tab === "skills" && (
-                <div className="space-y-3 h-full flex flex-col">
-                  <div className="flex gap-1 p-1 rounded-lg bg-[#131316] border border-[#222227] w-fit">
-                    <button
-                      onClick={() => setSkillView("editor")}
-                      className={`px-3 py-1 rounded-md text-xs font-medium cursor-pointer ${
-                        skillView === "editor" ? "bg-[#222228] text-zinc-100" : "text-zinc-400"
-                      }`}
-                    >
-                      Editor
-                    </button>
-                    <button
-                      onClick={() => setSkillView("matrix")}
-                      className={`px-3 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 cursor-pointer ${
-                        skillView === "matrix" ? "bg-[#222228] text-zinc-100" : "text-zinc-400"
-                      }`}
-                    >
-                      <Layers className="w-3.5 h-3.5" /> Agent Matrix
-                    </button>
-                  </div>
+              {tab === "skills" && (() => {
+                const sq = skillSearch.trim().toLowerCase();
+                const filteredSkills = skills.filter((s) => {
+                  if (skillFilter === "enabled" && !s.enabled) return false;
+                  if (skillFilter === "disabled" && s.enabled) return false;
+                  if (!sq) return true;
+                  return (
+                    s.name.toLowerCase().includes(sq) ||
+                    (s.description || "").toLowerCase().includes(sq)
+                  );
+                });
+                const enabledCount = skills.filter((s) => s.enabled).length;
+                const activeSkillObj = skills.find((s) => s.name === selectedSkill);
 
-                  {skillView === "matrix" ? (
-                    <div className="overflow-x-auto rounded-xl t3-card">
-                      <table className="w-full text-xs">
-                        <thead>
-                          <tr className="border-b border-[#222227] text-zinc-400">
-                            <th className="text-left p-3 font-medium">Skill</th>
-                            {agents.filter((a) => !a.is_custom).map((a) => (
-                              <th key={a.id} className="p-3 font-medium text-center">{a.display_name}</th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#1d1d22]">
-                          {skills.map((s) => (
-                            <tr key={s.name} className="hover:bg-white/[0.02]">
-                              <td className="p-3 font-semibold">{s.name}</td>
-                              {agents.filter((a) => !a.is_custom).map((a) => {
-                                const list = skillTargets[s.name];
-                                const active = !list || list.includes(a.id as TargetId);
-                                return (
-                                  <td key={a.id} className="p-3 text-center">
-                                    <input
-                                      type="checkbox"
-                                      checked={active}
-                                      onChange={() => toggleSkillTarget(s.name, a.id as TargetId)}
-                                      className="accent-zinc-200 cursor-pointer"
-                                    />
-                                  </td>
-                                );
-                              })}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                return (
+                  <div className="space-y-4 h-full flex flex-col">
+                    {/* Unified Slim Toolbar */}
+                    <div className="flex flex-wrap items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-1 p-1 rounded-lg bg-[#131316] border border-[#222227]">
+                        {(
+                          [
+                            ["editor", "Skills"],
+                            ["matrix", "Agent Matrix"],
+                            ["install", "Add / Install"],
+                            ["settings", "Folder & Sync"],
+                          ] as const
+                        ).map(([id, label]) => (
+                          <button
+                            key={id}
+                            onClick={() => setSkillView(id)}
+                            className={`px-3 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                              skillView === id
+                                ? "bg-[#222228] text-zinc-100"
+                                : "text-zinc-400 hover:text-zinc-200"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-mono text-zinc-400 px-2.5 py-1 rounded-md bg-[#131316] border border-[#222227]">
+                          {enabledCount} / {skills.length} enabled
+                        </span>
+                        {skillsSettings && (
+                          <button
+                            onClick={() => api.openPathInOs(skillsSettings.skills_dir)}
+                            className="px-2.5 py-1 rounded-md bg-[#131316] hover:bg-[#1c1c21] border border-[#222227] text-xs text-zinc-300 flex items-center gap-1.5 cursor-pointer"
+                            title={skillsSettings.skills_dir}
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" /> Open Folder
+                          </button>
+                        )}
+                        <button
+                          onClick={() => setSkillView("install")}
+                          className="px-3 py-1 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> Add Skill
+                        </button>
+                      </div>
                     </div>
-                  ) : (
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1">
-                  <div className="lg:col-span-4 space-y-3">
-                    <div className="p-3.5 rounded-xl t3-card space-y-2">
-                      <div className="flex gap-2">
-                        <input
-                          value={newSkillName}
-                          onChange={(e) => setNewSkillName(e.target.value)}
-                          placeholder="Skill name"
-                          className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs flex-1"
-                        />
-                        <button
-                          onClick={async () => {
-                            if (!newSkillName.trim()) return;
-                            await api.createSkill(newSkillName.trim(), newSkillDesc.trim() || null);
-                            setSelectedSkill(newSkillName.trim());
-                            setNewSkillName("");
-                            setNewSkillDesc("");
-                            refresh();
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-zinc-100 text-zinc-950 text-xs font-semibold cursor-pointer"
-                        >
-                          Create
-                        </button>
+
+                    {/* MATRIX VIEW */}
+                    {skillView === "matrix" && (
+                      <div className="overflow-x-auto rounded-xl t3-card">
+                        {skills.length === 0 ? (
+                          <div className="p-10 text-center text-xs text-zinc-500">
+                            No skills yet. Click <strong>Add Skill</strong> to create or install one.
+                          </div>
+                        ) : (
+                          <table className="w-full text-xs">
+                            <thead>
+                              <tr className="border-b border-[#222227] text-zinc-400">
+                                <th className="text-left p-3 font-medium">Skill</th>
+                                {agents.filter((a) => !a.is_custom).map((a) => (
+                                  <th key={a.id} className="p-3 font-medium text-center whitespace-nowrap">
+                                    {a.display_name}
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-[#1d1d22]">
+                              {skills.map((s) => (
+                                <tr key={s.name} className="hover:bg-white/[0.02]">
+                                  <td className="p-3">
+                                    <div className="font-semibold text-zinc-100">{s.name}</div>
+                                    {s.description && (
+                                      <div className="text-[11px] text-zinc-500 truncate max-w-xs">
+                                        {s.description}
+                                      </div>
+                                    )}
+                                  </td>
+                                  {agents.filter((a) => !a.is_custom).map((a) => {
+                                    const list = skillTargets[s.name];
+                                    const active = !list || list.includes(a.id as TargetId);
+                                    return (
+                                      <td key={a.id} className="p-3 text-center">
+                                        <input
+                                          type="checkbox"
+                                          checked={active}
+                                          onChange={() => toggleSkillTarget(s.name, a.id as TargetId)}
+                                          className="accent-zinc-200 cursor-pointer"
+                                        />
+                                      </td>
+                                    );
+                                  })}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        )}
                       </div>
-                      <div className="flex gap-2">
-                        <input
-                          value={gitSkillUrl}
-                          onChange={(e) => setGitSkillUrl(e.target.value)}
-                          placeholder="Install from Git URL..."
-                          className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs flex-1"
-                        />
-                        <input
-                          value={gitSkillPath}
-                          onChange={(e) => setGitSkillPath(e.target.value)}
-                          placeholder="Subpath"
-                          className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs w-20"
-                        />
-                        <button
-                          onClick={async () => {
-                            if (!gitSkillUrl.trim()) return;
-                            try {
-                              const installed = await api.installSkillGit(
-                                gitSkillUrl.trim(),
-                                gitSkillPath.trim() || null,
-                                null
-                              );
-                              setGitSkillUrl("");
-                              setGitSkillPath("");
-                              setSelectedSkill(installed);
-                              notify(`Installed skill '${installed}'`, "skill", "ok");
-                              refresh();
-                            } catch (e) {
-                              notify(String(e), "skill", "error");
-                            }
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-[#1c1c21] border border-[#2a2a32] text-xs cursor-pointer"
-                        >
-                          Install
-                        </button>
-                      </div>
-                      <div className="flex gap-2">
-                        <input
-                          value={npxSkillPkg}
-                          onChange={(e) => setNpxSkillPkg(e.target.value)}
-                          placeholder="Install via npx (e.g. owner/repo or @pkg/skill)"
-                          className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs flex-1 font-mono"
-                        />
-                        <button
-                          disabled={npxInstalling || !npxSkillPkg.trim()}
-                          onClick={async () => {
-                            setNpxInstalling(true);
-                            try {
-                              const installed = await api.installSkillNpx(npxSkillPkg.trim(), null);
-                              setNpxSkillPkg("");
-                              setSelectedSkill(installed);
-                              notify(`Installed skill '${installed}' via npx`, "skill", "ok");
-                              refresh();
-                            } catch (e) {
-                              notify(`npx install failed: ${String(e)}`, "skill", "error");
-                            } finally {
-                              setNpxInstalling(false);
-                            }
-                          }}
-                          className="px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 text-xs font-semibold cursor-pointer"
-                        >
-                          {npxInstalling ? "Installing..." : "npx Install"}
-                        </button>
-                      </div>
-                      {skillsSettings && (
-                        <div className="pt-2 border-t border-[#222227] space-y-1.5">
-                          <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                            <span>Central Skills Folder (all AI agents link here)</span>
+                    )}
+
+                    {/* ADD / INSTALL VIEW */}
+                    {skillView === "install" && (
+                      <div className="max-w-4xl space-y-4">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          <div className="p-4 rounded-xl t3-card space-y-3">
+                            <div>
+                              <div className="text-sm font-semibold text-zinc-100">Create Blank Skill</div>
+                              <div className="text-xs text-zinc-400">
+                                Creates a new <code className="font-mono">SKILL.md</code> in your central folder
+                              </div>
+                            </div>
+                            <input
+                              value={newSkillName}
+                              onChange={(e) => setNewSkillName(e.target.value)}
+                              placeholder="Skill name (e.g. api-reviewer)"
+                              className="w-full px-3 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs"
+                            />
+                            <input
+                              value={newSkillDesc}
+                              onChange={(e) => setNewSkillDesc(e.target.value)}
+                              placeholder="Short description (optional)"
+                              className="w-full px-3 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs"
+                            />
                             <button
-                              onClick={() => api.openPathInOs(skillsSettings.skills_dir)}
-                              className="text-sky-300 hover:underline cursor-pointer"
+                              disabled={!newSkillName.trim()}
+                              onClick={async () => {
+                                try {
+                                  const name = newSkillName.trim();
+                                  await api.createSkill(name, newSkillDesc.trim() || null);
+                                  setSelectedSkill(name);
+                                  setNewSkillName("");
+                                  setNewSkillDesc("");
+                                  setSkillView("editor");
+                                  notify(`Created skill '${name}'`, "skill", "ok");
+                                  refresh();
+                                } catch (e) {
+                                  notify(String(e), "skill", "error");
+                                }
+                              }}
+                              className="px-3.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 text-xs font-semibold cursor-pointer"
                             >
-                              Open Folder
+                              Create Skill
                             </button>
                           </div>
-                          <div className="flex flex-wrap gap-1.5">
+
+                          <div className="p-4 rounded-xl t3-card space-y-3">
+                            <div>
+                              <div className="text-sm font-semibold text-zinc-100">Install via npx or Git</div>
+                              <div className="text-xs text-zinc-400">
+                                Download skills from npm, <code className="font-mono">owner/repo</code>, or any Git URL
+                              </div>
+                            </div>
+                            <div className="flex gap-2">
+                              <input
+                                value={npxSkillPkg}
+                                onChange={(e) => setNpxSkillPkg(e.target.value)}
+                                placeholder="npx package or owner/repo"
+                                className="px-3 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs font-mono flex-1"
+                              />
+                              <button
+                                disabled={npxInstalling || !npxSkillPkg.trim()}
+                                onClick={async () => {
+                                  setNpxInstalling(true);
+                                  try {
+                                    const installed = await api.installSkillNpx(npxSkillPkg.trim(), null);
+                                    setNpxSkillPkg("");
+                                    setSelectedSkill(installed);
+                                    setSkillView("editor");
+                                    notify(`Installed '${installed}' via npx`, "skill", "ok");
+                                    refresh();
+                                  } catch (e) {
+                                    notify(`npx install failed: ${String(e)}`, "skill", "error");
+                                  } finally {
+                                    setNpxInstalling(false);
+                                  }
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 text-xs font-semibold shrink-0 cursor-pointer"
+                              >
+                                {npxInstalling ? "..." : "npx Install"}
+                              </button>
+                            </div>
+                            <div className="flex gap-2">
+                              <input
+                                value={gitSkillUrl}
+                                onChange={(e) => setGitSkillUrl(e.target.value)}
+                                placeholder="https://github.com/org/repo.git"
+                                className="px-3 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs flex-1"
+                              />
+                              <input
+                                value={gitSkillPath}
+                                onChange={(e) => setGitSkillPath(e.target.value)}
+                                placeholder="Subpath"
+                                className="px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs w-20"
+                              />
+                              <button
+                                disabled={!gitSkillUrl.trim()}
+                                onClick={async () => {
+                                  try {
+                                    const installed = await api.installSkillGit(
+                                      gitSkillUrl.trim(),
+                                      gitSkillPath.trim() || null,
+                                      null
+                                    );
+                                    setGitSkillUrl("");
+                                    setGitSkillPath("");
+                                    setSelectedSkill(installed);
+                                    setSkillView("editor");
+                                    notify(`Installed '${installed}' from Git`, "skill", "ok");
+                                    refresh();
+                                  } catch (e) {
+                                    notify(String(e), "skill", "error");
+                                  }
+                                }}
+                                className="px-3 py-1.5 rounded-lg bg-[#1c1c21] hover:bg-[#25252c] disabled:opacity-40 border border-[#2a2a32] text-xs shrink-0 cursor-pointer"
+                              >
+                                Git Clone
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="p-4 rounded-xl t3-card space-y-3">
+                          <div className="text-sm font-semibold text-zinc-100">Curated Skill Templates</div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                            {SKILL_CATALOG.map((preset) => {
+                              const exists = skills.some((s) => s.name === preset.name);
+                              return (
+                                <div
+                                  key={preset.name}
+                                  className="p-3 rounded-lg bg-[#0b0b0d] border border-[#222227] flex flex-col justify-between gap-2.5"
+                                >
+                                  <div>
+                                    <div className="text-xs font-semibold font-mono text-zinc-100">
+                                      {preset.name}
+                                    </div>
+                                    <div className="text-[11px] text-zinc-500 mt-0.5 line-clamp-2">
+                                      {preset.description}
+                                    </div>
+                                  </div>
+                                  <button
+                                    disabled={exists}
+                                    onClick={async () => {
+                                      await api.createSkill(preset.name, preset.description);
+                                      await api.writeSkillContent(preset.name, preset.content);
+                                      setSelectedSkill(preset.name);
+                                      notify(`Added skill '${preset.name}'`, "catalog", "ok");
+                                      refresh();
+                                    }}
+                                    className={`w-full py-1 rounded-md text-xs font-medium ${
+                                      exists
+                                        ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
+                                        : "bg-[#1c1c21] hover:bg-[#26262e] text-zinc-200 border border-[#2a2a32] cursor-pointer"
+                                    }`}
+                                  >
+                                    {exists ? "✓ Installed" : "+ Install"}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* FOLDER & SYNC SETTINGS VIEW */}
+                    {skillView === "settings" && (
+                      <div className="max-w-2xl p-5 rounded-xl t3-card space-y-4">
+                        <div>
+                          <div className="text-sm font-semibold text-zinc-100">
+                            Central Skills Folder & Sync Mode
+                          </div>
+                          <div className="text-xs text-zinc-400 mt-0.5">
+                            Keep all your skills in one folder so every enabled AI coding agent reads from the same source.
+                          </div>
+                        </div>
+                        {skillsSettings && (
+                          <div className="px-3 py-2 rounded-lg bg-[#0b0b0d] border border-[#222227] flex items-center justify-between gap-2 text-xs">
+                            <span className="font-mono text-zinc-300 truncate">{skillsSettings.skills_dir}</span>
+                            <button
+                              onClick={() => api.openPathInOs(skillsSettings.skills_dir)}
+                              className="text-sky-300 hover:underline shrink-0 cursor-pointer"
+                            >
+                              Open
+                            </button>
+                          </div>
+                        )}
+                        <div className="space-y-3">
+                          <div className="space-y-1">
+                            <label className="text-[11px] text-zinc-400">Custom Central Folder Path (blank = default ~/.specbox/skills)</label>
                             <input
                               value={centralSkillsInput}
                               onChange={(e) => setCentralSkillsInput(e.target.value)}
-                              placeholder={skillsSettings.skills_dir}
-                              className="px-2 py-1 rounded bg-[#0b0b0d] border border-[#25252b] text-[11px] font-mono flex-1 min-w-36"
+                              placeholder="e.g. D:\AI-Skills"
+                              className="w-full px-3 py-2 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs font-mono"
                             />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[11px] text-zinc-400">Sync Strategy</label>
                             <select
                               value={syncModeInput}
                               onChange={(e) => setSyncModeInput(e.target.value as SkillSyncMode)}
-                              className="px-2 py-1 rounded bg-[#0b0b0d] border border-[#25252b] text-[11px]"
+                              className="w-full px-3 py-2 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs"
                             >
-                              <option value="symlink-or-copy">Symlink (Single Folder)</option>
-                              <option value="copy">Copy</option>
+                              <option value="symlink-or-copy">Symlink (Single Source of Truth — Recommended)</option>
+                              <option value="copy">Copy into each agent folder</option>
                             </select>
+                          </div>
+                          <div className="flex flex-wrap gap-2 pt-1">
                             <button
                               onClick={async () => {
                                 await api.setSkillsSettings(centralSkillsInput.trim() || null, syncModeInput);
                                 notify("Saved central skills folder settings", "skill", "ok");
                                 refresh();
                               }}
-                              className="px-2.5 py-1 rounded bg-[#1c1c21] border border-[#2a2a32] text-[11px] cursor-pointer"
+                              className="px-4 py-1.5 rounded-lg bg-[#1c1c21] hover:bg-[#25252c] border border-[#2a2a32] text-xs font-medium cursor-pointer"
                             >
-                              Save
+                              Save Settings
                             </button>
                             <button
                               disabled={!centralSkillsInput.trim()}
@@ -3040,137 +3195,193 @@ export default function App() {
                                   notify(String(e), "skill", "error");
                                 }
                               }}
-                              className="px-2.5 py-1 rounded bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 text-[11px] font-semibold cursor-pointer"
+                              className="px-4 py-1.5 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 text-xs font-semibold cursor-pointer"
                             >
-                              Move Existing
+                              Move Existing Skills Here
                             </button>
                           </div>
                         </div>
-                      )}
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {SKILL_CATALOG.map((preset) => {
-                          const exists = skills.some((s) => s.name === preset.name);
-                          return (
-                            <button
-                              key={preset.name}
-                              disabled={exists}
-                              onClick={async () => {
-                                await api.createSkill(preset.name, preset.description);
-                                await api.writeSkillContent(preset.name, preset.content);
-                                setSelectedSkill(preset.name);
-                                notify(`Added skill '${preset.name}'`, "catalog", "ok");
-                                refresh();
-                              }}
-                              className={`px-2 py-0.5 rounded text-[11px] border font-mono ${
-                                exists
-                                  ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
-                                  : "bg-[#0b0b0d] border-[#25252b] text-zinc-300 cursor-pointer"
-                              }`}
-                            >
-                              {exists ? `✓ ${preset.name}` : `+ ${preset.name}`}
-                            </button>
-                          );
-                        })}
                       </div>
-                    </div>
+                    )}
 
-                    <div className="space-y-1.5">
-                      {skills.map((s) => (
-                        <div
-                          key={s.name}
-                          onClick={() => setSelectedSkill(s.name)}
-                          className={`p-3 rounded-xl border cursor-pointer flex items-center justify-between ${
-                            selectedSkill === s.name
-                              ? "bg-[#1a1a1f] border-[#34343c]"
-                              : "t3-card hover:border-[#2e2e36]"
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="text-sm font-medium">{s.name}</div>
-                            <div className="text-xs text-zinc-500 truncate">
-                              {s.description || s.path}
+                    {/* EDITOR VIEW (Clean & Spacious!) */}
+                    {skillView === "editor" && (
+                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 flex-1 min-h-0">
+                        <div className="lg:col-span-4 flex flex-col gap-2.5 min-h-0">
+                          <div className="p-2.5 rounded-xl t3-card space-y-2">
+                            <div className="relative">
+                              <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                              <input
+                                value={skillSearch}
+                                onChange={(e) => setSkillSearch(e.target.value)}
+                                placeholder="Search skills..."
+                                className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs"
+                              />
                             </div>
-                          </div>
-                          <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                            <button
-                              onClick={async () => {
-                                await api.setSkillEnabled(s.name, !s.enabled);
-                                refresh();
-                              }}
-                              className="px-2 py-1 rounded bg-[#1c1c21] text-[11px] cursor-pointer"
-                            >
-                              {s.enabled ? "Disable" : "Enable"}
-                            </button>
-                            <button
-                              onClick={async () => {
-                                await api.removeSkill(s.name);
-                                if (selectedSkill === s.name) setSelectedSkill(null);
-                                refresh();
-                              }}
-                              className="p-1 text-rose-400 hover:bg-rose-500/15 rounded cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="lg:col-span-8 flex flex-col rounded-xl t3-card overflow-hidden min-h-[460px]">
-                    {selectedSkill ? (
-                      <>
-                        <div className="px-4 py-2 border-b border-[#222227] flex items-center justify-between bg-[#16161a]">
-                          <span className="text-xs font-mono text-zinc-300">
-                            {selectedSkill}/SKILL.md
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <div className="flex rounded-md bg-[#0b0b0d] border border-[#25252b] p-0.5 text-[11px]">
-                              {(["edit", "split", "preview"] as const).map((m) => (
+                            <div className="flex gap-1">
+                              {(["all", "enabled", "disabled"] as const).map((f) => (
                                 <button
-                                  key={m}
-                                  onClick={() => setSkillMode(m)}
-                                  className={`px-2 py-0.5 rounded capitalize cursor-pointer ${
-                                    skillMode === m ? "bg-[#222228] text-zinc-100" : "text-zinc-400"
+                                  key={f}
+                                  onClick={() => setSkillFilter(f)}
+                                  className={`px-2 py-0.5 rounded text-[11px] capitalize cursor-pointer ${
+                                    skillFilter === f
+                                      ? "bg-[#222228] text-zinc-100 font-medium"
+                                      : "text-zinc-500 hover:text-zinc-300"
                                   }`}
                                 >
-                                  {m}
+                                  {f}
                                 </button>
                               ))}
                             </div>
-                            <button
-                              onClick={async () => {
-                                await api.writeSkillContent(selectedSkill, skillContent);
-                                notify(`Saved ${selectedSkill}/SKILL.md`, "skill", "ok");
-                                refresh();
-                              }}
-                              className="px-3 py-1 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold cursor-pointer"
-                            >
-                              Save (⌘S)
-                            </button>
+                          </div>
+
+                          <div className="flex-1 overflow-y-auto space-y-1.5 pr-0.5">
+                            {filteredSkills.length === 0 ? (
+                              <div className="p-6 text-center rounded-xl t3-card space-y-2">
+                                <div className="text-xs text-zinc-500">
+                                  {skills.length === 0 ? "No skills installed yet." : "No matching skills."}
+                                </div>
+                                {skills.length === 0 && (
+                                  <button
+                                    onClick={() => setSkillView("install")}
+                                    className="px-3 py-1 rounded-md bg-zinc-100 text-zinc-950 text-xs font-semibold cursor-pointer"
+                                  >
+                                    + Add First Skill
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              filteredSkills.map((s) => (
+                                <div
+                                  key={s.name}
+                                  onClick={() => setSelectedSkill(s.name)}
+                                  className={`p-3 rounded-xl border cursor-pointer flex items-center justify-between gap-2 transition-colors ${
+                                    selectedSkill === s.name
+                                      ? "bg-[#1a1a20] border-[#383844]"
+                                      : "t3-card hover:border-[#2e2e36]"
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <span
+                                      className={`w-2 h-2 rounded-full shrink-0 ${
+                                        s.enabled ? "bg-emerald-400" : "bg-zinc-600"
+                                      }`}
+                                    />
+                                    <div className="min-w-0">
+                                      <div className="text-xs font-semibold text-zinc-100 truncate">
+                                        {s.name}
+                                      </div>
+                                      <div className="text-[11px] text-zinc-500 truncate">
+                                        {s.description || "SKILL.md"}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <div
+                                    className="flex items-center gap-1 shrink-0"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <button
+                                      onClick={async () => {
+                                        await api.setSkillEnabled(s.name, !s.enabled);
+                                        refresh();
+                                      }}
+                                      className={`px-2 py-0.5 rounded text-[10px] font-medium cursor-pointer border ${
+                                        s.enabled
+                                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                          : "border-[#2a2a32] bg-[#141418] text-zinc-400"
+                                      }`}
+                                    >
+                                      {s.enabled ? "On" : "Off"}
+                                    </button>
+                                    <button
+                                      onClick={async () => {
+                                        await api.removeSkill(s.name);
+                                        if (selectedSkill === s.name) setSelectedSkill(null);
+                                        refresh();
+                                      }}
+                                      className="p-1 text-zinc-500 hover:text-rose-400 hover:bg-rose-500/15 rounded cursor-pointer"
+                                      title="Delete skill"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                              ))
+                            )}
                           </div>
                         </div>
-                        <div className={`flex-1 grid ${skillMode === "split" ? "grid-cols-2 divide-x divide-[#222227]" : "grid-cols-1"} overflow-hidden`}>
-                          {skillMode !== "preview" && (
-                            <textarea
-                              value={skillContent}
-                              onChange={(e) => setSkillContent(e.target.value)}
-                              className="w-full h-full p-4 bg-[#0b0b0d] text-xs font-mono text-zinc-200 focus:outline-none resize-none"
-                            />
+
+                        <div className="lg:col-span-8 flex flex-col rounded-xl t3-card overflow-hidden min-h-[480px]">
+                          {selectedSkill ? (
+                            <>
+                              <div className="px-4 py-2.5 border-b border-[#222227] flex flex-wrap items-center justify-between gap-2 bg-[#16161a]">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className="text-xs font-semibold font-mono text-zinc-200 truncate">
+                                    {selectedSkill}/SKILL.md
+                                  </span>
+                                  {activeSkillObj && (
+                                    <button
+                                      onClick={() => api.openPathInOs(activeSkillObj.path)}
+                                      className="p-1 text-zinc-500 hover:text-zinc-200 cursor-pointer"
+                                      title="Open SKILL.md in OS editor"
+                                    >
+                                      <ExternalLink className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <div className="flex rounded-md bg-[#0b0b0d] border border-[#25252b] p-0.5 text-[11px]">
+                                    {(["edit", "split", "preview"] as const).map((m) => (
+                                      <button
+                                        key={m}
+                                        onClick={() => setSkillMode(m)}
+                                        className={`px-2 py-0.5 rounded capitalize cursor-pointer ${
+                                          skillMode === m ? "bg-[#222228] text-zinc-100" : "text-zinc-400"
+                                        }`}
+                                      >
+                                        {m}
+                                      </button>
+                                    ))}
+                                  </div>
+                                  <button
+                                    onClick={async () => {
+                                      await api.writeSkillContent(selectedSkill, skillContent);
+                                      notify(`Saved ${selectedSkill}/SKILL.md`, "skill", "ok");
+                                      refresh();
+                                    }}
+                                    className="px-3 py-1 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold cursor-pointer"
+                                  >
+                                    Save (⌘S)
+                                  </button>
+                                </div>
+                              </div>
+                              <div
+                                className={`flex-1 grid ${
+                                  skillMode === "split" ? "grid-cols-2 divide-x divide-[#222227]" : "grid-cols-1"
+                                } overflow-hidden`}
+                              >
+                                {skillMode !== "preview" && (
+                                  <textarea
+                                    value={skillContent}
+                                    onChange={(e) => setSkillContent(e.target.value)}
+                                    className="w-full h-full p-4 bg-[#0b0b0d] text-xs font-mono text-zinc-200 focus:outline-none resize-none leading-relaxed"
+                                  />
+                                )}
+                                {skillMode !== "edit" && <MarkdownPreview content={skillContent} />}
+                              </div>
+                            </>
+                          ) : (
+                            <div className="flex-1 flex flex-col items-center justify-center gap-2 text-xs text-zinc-500 p-8">
+                              <Sparkles className="w-6 h-6 text-zinc-600" />
+                              <div>Select a skill on the left to edit & preview its SKILL.md</div>
+                            </div>
                           )}
-                          {skillMode !== "edit" && <MarkdownPreview content={skillContent} />}
                         </div>
-                      </>
-                    ) : (
-                      <div className="flex-1 flex items-center justify-center text-xs text-zinc-500">
-                        Select a skill on the left to edit & preview its SKILL.md
                       </div>
                     )}
                   </div>
-                </div>
-                  )}
-                </div>
-              )}
+                );
+              })()}
 
               {tab === "rules" && (
                 <div className="space-y-3 h-full flex flex-col">
