@@ -690,3 +690,47 @@ fn test_target_id_aliases_central_skills_dir_and_hidden_command() {
     // npx skill rejects empty input
     assert!(install_skill_from_npx(&store, "   ", None).is_err());
 }
+
+#[test]
+fn test_skills_migration_and_starter_pack_roundtrip() {
+    use specbox_core::{export_starter_pack, import_starter_pack, McpServer, Profile};
+
+    let tmp = TempDir::new().unwrap();
+    let s1 = Store::init(tmp.path().join("s1")).unwrap();
+    let s2 = Store::init(tmp.path().join("s2")).unwrap();
+    let new_dir = tmp.path().join("migrated-skills");
+
+    s1.create_skill_template("sk-a", Some("Skill A")).unwrap();
+    let moved = s1.migrate_skills_to_dir(new_dir.clone()).unwrap();
+    assert_eq!(moved, 1);
+    assert!(new_dir.join("sk-a").join("SKILL.md").exists());
+    assert_eq!(s1.skills_dir(), new_dir);
+
+    s1.upsert_rule("r-a", "# Rule A\nStay fast.").unwrap();
+    s1.upsert_mcp("m-a", McpServer {
+        enabled: true,
+        description: Some("Test".into()),
+        command: Some("npx".into()),
+        args: vec![],
+        env: BTreeMap::new(),
+        url: None,
+        headers: BTreeMap::new(),
+        targets: None,
+    }).unwrap();
+    s1.save_profile(&Profile {
+        name: "starter".into(),
+        description: Some("Pack".into()),
+        mcps: Some(vec!["m-a".into()]),
+        skills: Some(vec!["sk-a".into()]),
+        rules: Some(vec!["r-a".into()]),
+        memory_tags: None,
+    }).unwrap();
+
+    let pack = export_starter_pack(&s1, "starter").unwrap();
+    assert_eq!(pack.mcps.len(), 1);
+    assert_eq!(pack.skills.len(), 1);
+    assert_eq!(pack.rules.len(), 1);
+    let imported = import_starter_pack(&s2, pack).unwrap();
+    assert_eq!(imported, 4);
+    assert!(s2.load_mcps().unwrap().servers.contains_key("m-a"));
+}

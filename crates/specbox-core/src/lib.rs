@@ -27,8 +27,9 @@ pub mod telemetry;
 pub mod workflows;
 
 pub use backup::{
-    backup_init, backup_pull, backup_push, backup_status, export_bundle, import_bundle,
-    install_skill_from_git, install_skill_from_npx, BackupStatus, PortableBundle,
+    backup_init, backup_pull, backup_push, backup_status, export_bundle, export_starter_pack,
+    import_bundle, import_starter_pack, install_skill_from_git, install_skill_from_npx,
+    BackupStatus, PortableBundle, StarterPack,
 };
 pub use agent_runner::{run_agent_arena, run_agent_prompt, AgentRunRequest, AgentRunResult, ArenaResult};
 pub use linter::{lint_rules_and_skills, LintIssue, LintReport};
@@ -76,7 +77,10 @@ pub use secrets::{
     export_encrypted_vault, get_secret, import_encrypted_vault, list_secret_keys, remove_secret,
     resolve_mcp_secrets, set_secret,
 };
-pub use security::{mask_mcp_secrets, security_audit, validate_safe_name, SecurityFinding};
+pub use security::{
+    auto_fix_plaintext_secrets, mask_mcp_secrets, security_audit, validate_safe_name,
+    SecurityFinding,
+};
 pub use store::Store;
 pub use sync::{
     check_drift, doctor, import_from_targets, inspect_agents, list_snapshots, preview_sync_diffs,

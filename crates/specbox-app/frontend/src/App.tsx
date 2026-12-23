@@ -394,7 +394,6 @@ export default function App() {
       api.listWorkflows().then(setWorkflows).catch(() => {});
       api.listHooks().then(setHooks).catch(() => {});
       api.getTelemetry().then(setTelemetry).catch(() => {});
-      api.discoverLocalModels().then(setLocalModels).catch(() => {});
       api.listSchedules().then(setSchedules).catch(() => {});
       api.getSkillsSettings().then((ss) => {
         setSkillsSettings(ss);
@@ -409,6 +408,12 @@ export default function App() {
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    if (tab === "runner" && !localModels) {
+      api.discoverLocalModels().then(setLocalModels).catch(() => {});
+    }
+  }, [tab, localModels]);
 
   useEffect(() => {
     if (tab === "doctor" && status?.initialized) {
@@ -2380,6 +2385,16 @@ export default function App() {
                         >
                           Compare
                         </button>
+                        <button
+                          onClick={async () => {
+                            const json = await api.exportStarterPack(cmpA);
+                            await navigator.clipboard?.writeText(json);
+                            notify(`Copied Starter Pack JSON for '${cmpA}'`, "pack", "ok");
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-[#1c1c21] hover:bg-[#25252c] border border-[#2a2a32] text-xs cursor-pointer"
+                        >
+                          Copy Starter Pack
+                        </button>
                       </div>
                     </div>
                     {cmpResult && (
@@ -3014,6 +3029,21 @@ export default function App() {
                             >
                               Save
                             </button>
+                            <button
+                              disabled={!centralSkillsInput.trim()}
+                              onClick={async () => {
+                                try {
+                                  const n = await api.migrateSkillsDir(centralSkillsInput.trim());
+                                  notify(`Migrated ${n} skill(s) to central folder`, "skill", "ok");
+                                  refresh();
+                                } catch (e) {
+                                  notify(String(e), "skill", "error");
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 text-[11px] font-semibold cursor-pointer"
+                            >
+                              Move Existing
+                            </button>
                           </div>
                         </div>
                       )}
@@ -3628,6 +3658,16 @@ export default function App() {
                         >
                           Compare
                         </button>
+                        <button
+                          onClick={async () => {
+                            const json = await api.exportStarterPack(cmpA);
+                            await navigator.clipboard?.writeText(json);
+                            notify(`Copied Starter Pack JSON for '${cmpA}'`, "pack", "ok");
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-[#1c1c21] hover:bg-[#25252c] border border-[#2a2a32] text-xs cursor-pointer"
+                        >
+                          Copy Starter Pack
+                        </button>
                       </div>
                     </div>
                     {cmpResult && (
@@ -3809,6 +3849,16 @@ export default function App() {
                         >
                           Compare
                         </button>
+                        <button
+                          onClick={async () => {
+                            const json = await api.exportStarterPack(cmpA);
+                            await navigator.clipboard?.writeText(json);
+                            notify(`Copied Starter Pack JSON for '${cmpA}'`, "pack", "ok");
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-[#1c1c21] hover:bg-[#25252c] border border-[#2a2a32] text-xs cursor-pointer"
+                        >
+                          Copy Starter Pack
+                        </button>
                       </div>
                     </div>
                     {cmpResult && (
@@ -3976,6 +4026,55 @@ export default function App() {
 
               {tab === "doctor" && (
                 <div className="max-w-4xl mx-auto space-y-4">
+                  <div className="t3-card rounded-xl p-4 flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-zinc-200">
+                      1-Click Quick Fixes
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={async () => {
+                          try {
+                            const n = await api.autoFixSecrets();
+                            notify(`Moved ${n} plaintext secret(s) to OS keyring`, "security", "ok");
+                            api.runSecurityAudit().then(setSecurityFindings).catch(() => {});
+                            refresh();
+                          } catch (e) {
+                            notify(String(e), "security", "error");
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs cursor-pointer"
+                      >
+                        Fix Plaintext Secrets
+                      </button>
+                      <button
+                        onClick={async () => {
+                          await api.syncNow(false, activeWorkspace);
+                          notify("Re-synced all drifted targets", "sync", "ok");
+                          refresh();
+                        }}
+                        className="px-2.5 py-1 rounded bg-[#1c1c21] hover:bg-[#25252c] border border-[#2a2a32] text-zinc-200 text-xs cursor-pointer"
+                      >
+                        Re-Sync All Agents
+                      </button>
+                      <button
+                        onClick={async () => {
+                          await api.upsertMcp({
+                            name: "specbox-proxy",
+                            command: "specbox",
+                            args: ["proxy"],
+                            url: null,
+                            description: "Unified SpecBox MCP Gateway",
+                          });
+                          notify("Registered specbox-proxy MCP", "proxy", "ok");
+                          refresh();
+                        }}
+                        className="px-2.5 py-1 rounded bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold cursor-pointer"
+                      >
+                        + Register specbox-proxy
+                      </button>
+                    </div>
+                  </div>
+
                   <div className="t3-card rounded-xl p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>

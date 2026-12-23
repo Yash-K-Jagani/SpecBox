@@ -96,17 +96,38 @@ pub fn remove_sandbox(store: &Store, id: &str) -> Result<()> {
     save_environments(store, &data)
 }
 
+fn find_on_path(bin: &str) -> Option<String> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(bin);
+        if candidate.is_file() {
+            return Some(bin.to_string());
+        }
+        #[cfg(windows)]
+        for ext in ["exe", "cmd", "bat"] {
+            let with_ext = dir.join(format!("{bin}.{ext}"));
+            if with_ext.is_file() {
+                return Some(format!("{bin}.{ext}"));
+            }
+        }
+    }
+    None
+}
+
 /// Detects installed dev runtimes & programming language toolchains
-/// and discovers local Docker containers / WSL distros.
+/// and discovers local Docker containers / WSL distros (fast PATH pre-check + Windows `.cmd` support).
 pub fn detect_environments() -> EnvDiscoveryReport {
     let checks = [
         ("git", &["--version"][..]),
         ("node", &["--version"][..]),
         ("npm", &["--version"][..]),
+        ("npx", &["--version"][..]),
+        ("pnpm", &["--version"][..]),
         ("bun", &["--version"][..]),
         ("deno", &["--version"][..]),
         ("python", &["--version"][..]),
         ("uv", &["--version"][..]),
+        ("uvx", &["--version"][..]),
         ("rustc", &["--version"][..]),
         ("cargo", &["--version"][..]),
         ("go", &["version"][..]),
@@ -136,7 +157,14 @@ pub fn detect_environments() -> EnvDiscoveryReport {
             .iter()
             .map(|&(bin, args)| {
                 scope.spawn(move || {
-                    let out = crate::process_util::hidden_command(bin).args(args).output();
+                    let Some(resolved) = find_on_path(bin) else {
+                        return DetectedRuntime {
+                            name: bin.to_string(),
+                            available: false,
+                            version: None,
+                        };
+                    };
+                    let out = crate::process_util::hidden_command(&resolved).args(args).output();
                     match out {
                         Ok(o) if o.status.success() => {
                             let ver = String::from_utf8_lossy(&o.stdout)

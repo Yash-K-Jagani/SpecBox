@@ -327,4 +327,12 @@ export const api = {
   getSkillsSettings: () => invoke<SkillsSettings>("get_skills_settings"),
   setSkillsSettings: (centralSkillsDir: string | null, skillSyncMode: SkillSyncMode | null) =>
     invoke<void>("set_skills_settings", { centralSkillsDir, skillSyncMode }),
+  migrateSkillsDir: (newDir: string) =>
+    invoke<number>("migrate_skills_dir", { newDir }),
+  autoFixSecrets: () =>
+    invoke<number>("auto_fix_secrets"),
+  exportStarterPack: (profileName: string) =>
+    invoke<string>("export_starter_pack", { profileName }),
+  importStarterPack: (jsonStr: string) =>
+    invoke<number>("import_starter_pack", { jsonStr }),
 };

@@ -12,11 +12,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use specbox_core::{
-    analyze_context_budget, auto_switch_profile, backup_init, backup_pull, backup_push,
+    analyze_context_budget, auto_fix_plaintext_secrets, auto_switch_profile, backup_init, backup_pull, backup_push,
     backup_status, call_mcp_tool, check_drift, compare_profiles, compute_telemetry,
     detect_environments, detect_workspace_sdks, discover_local_models, doctor, export_bundle,
-    export_encrypted_vault, export_team_manifest, import_bundle, import_encrypted_vault,
-    import_from_targets, import_team_manifest, inspect_agents, install_skill_from_git,
+    export_encrypted_vault, export_starter_pack, export_team_manifest, import_bundle, import_encrypted_vault,
+    import_from_targets, import_starter_pack, import_team_manifest, inspect_agents, install_skill_from_git,
     install_skill_from_npx, lint_rules_and_skills, list_secret_keys, list_snapshots, load_audit_log, load_environments,
     load_evals, load_guardrails, load_hooks, load_schedules, load_sdks, load_tools_cache,
     load_workflows, preview_sync_diffs, probe_mcp, pull_ollama_model, remove_eval, remove_hook,
@@ -29,7 +29,7 @@ use specbox_core::{
     EvalResult, GuardrailsConfig, HookRule, LintReport, LocalInferenceReport, McpConfigFormat,
     McpServer, MemoryScope, PortableBundle, Profile, ProfileComparison, ProjectScanReport,
     RemoteRegistryItem, SandboxActionResult, SandboxEnv, ScheduleRunResult, ScheduledJob, SdkEntry,
-    SdkLanguage, SecurityFinding, SkillSyncMode, Store, TargetId, TelemetrySummary, ToolCallResult, ToolWorkflow,
+    SdkLanguage, SecurityFinding, SkillSyncMode, StarterPack, Store, TargetId, TelemetrySummary, ToolCallResult, ToolWorkflow,
     WorkflowRunResult,
 };
 
@@ -176,6 +176,10 @@ pub async fn run_server(root: Option<PathBuf>, port: u16) -> anyhow::Result<()> 
         .route("/api/install_skill_npx", post(api_install_skill_npx))
         .route("/api/get_skills_settings", post(api_get_skills_settings))
         .route("/api/set_skills_settings", post(api_set_skills_settings))
+        .route("/api/migrate_skills_dir", post(api_migrate_skills_dir))
+        .route("/api/auto_fix_secrets", post(api_auto_fix_secrets))
+        .route("/api/export_starter_pack", post(api_export_starter_pack))
+        .route("/api/import_starter_pack", post(api_import_starter_pack))
         .route("/", get(serve_index))
         .route("/{*path}", get(serve_static))
         .with_state(state);
@@ -1028,4 +1032,28 @@ async fn api_set_skills_settings(State(s): State<Arc<AppState>>, Json(r): Json<S
     }
     store.save_config(&cfg).map_err(err500)?;
     Ok(Json(()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MigrateSkillsReq { new_dir: String }
+async fn api_migrate_skills_dir(State(s): State<Arc<AppState>>, Json(r): Json<MigrateSkillsReq>) -> Result<Json<usize>, (StatusCode, String)> {
+    Ok(Json(s.open_store()?.migrate_skills_to_dir(PathBuf::from(r.new_dir)).map_err(err500)?))
+}
+
+async fn api_auto_fix_secrets(State(s): State<Arc<AppState>>) -> Result<Json<usize>, (StatusCode, String)> {
+    Ok(Json(auto_fix_plaintext_secrets(&s.open_store()?).map_err(err500)?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ProfileNameReq { profile_name: String }
+async fn api_export_starter_pack(State(s): State<Arc<AppState>>, Json(r): Json<ProfileNameReq>) -> Result<Json<String>, (StatusCode, String)> {
+    let pack = export_starter_pack(&s.open_store()?, &r.profile_name).map_err(err500)?;
+    Ok(Json(serde_json::to_string_pretty(&pack).map_err(err500)?))
+}
+
+async fn api_import_starter_pack(State(s): State<Arc<AppState>>, Json(r): Json<ImportBundleReq>) -> Result<Json<usize>, (StatusCode, String)> {
+    let pack: StarterPack = serde_json::from_str(&r.json_str).map_err(err500)?;
+    Ok(Json(import_starter_pack(&s.open_store()?, pack).map_err(err500)?))
 }

@@ -337,3 +337,76 @@ fn find_skill_dirs(root: &Path) -> Vec<PathBuf> {
     }
     dirs
 }
+
+/// Shareable single-profile starter pack (`.specbox-pack.json`) containing only the
+/// MCPs, Skills, and Rules referenced by one profile (with secrets masked).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StarterPack {
+    pub version: String,
+    pub profile: Profile,
+    pub mcps: BTreeMap<String, McpServer>,
+    pub skills: BTreeMap<String, String>,
+    pub rules: Vec<RuleEntry>,
+}
+
+pub fn export_starter_pack(store: &Store, profile_name: &str) -> Result<StarterPack> {
+    let profiles = store.list_profiles()?;
+    let profile = profiles
+        .into_iter()
+        .find(|p| p.name == profile_name)
+        .ok_or_else(|| SpecBoxError::NotFound(format!("profile '{profile_name}'")))?;
+
+    let all_mcps = store.load_mcps()?.servers;
+    let mcps: BTreeMap<String, McpServer> = all_mcps
+        .into_iter()
+        .filter(|(name, _)| profile.mcps.as_ref().map_or(true, |list| list.contains(name)))
+        .map(|(k, v)| (k, mask_mcp_secrets(&v)))
+        .collect();
+
+    let mut skills = BTreeMap::new();
+    for s in store.list_skills()? {
+        if profile.skills.as_ref().map_or(true, |list| list.contains(&s.name)) {
+            if let Ok(content) = store.read_skill_content(&s.name) {
+                skills.insert(s.name, content);
+            }
+        }
+    }
+
+    let rules: Vec<RuleEntry> = store
+        .list_rules()?
+        .into_iter()
+        .filter(|r| profile.rules.as_ref().map_or(true, |list| list.contains(&r.name)))
+        .collect();
+
+    Ok(StarterPack {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        profile,
+        mcps,
+        skills,
+        rules,
+    })
+}
+
+pub fn import_starter_pack(store: &Store, pack: StarterPack) -> Result<usize> {
+    let mut count = 0usize;
+    for (name, srv) in pack.mcps {
+        store.upsert_mcp(&name, srv)?;
+        count += 1;
+    }
+    for (name, content) in pack.skills {
+        if store.skills_dir().join(&name).exists() {
+            store.write_skill_content(&name, &content)?;
+        } else {
+            store.create_skill_template(&name, None)?;
+            store.write_skill_content(&name, &content)?;
+        }
+        count += 1;
+    }
+    for r in pack.rules {
+        store.upsert_rule(&r.name, &r.content)?;
+        count += 1;
+    }
+    store.save_profile(&pack.profile)?;
+    count += 1;
+    Ok(count)
+}

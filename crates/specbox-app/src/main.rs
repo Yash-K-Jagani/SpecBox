@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use specbox_core::{
-    analyze_context_budget, backup_init, backup_pull, backup_push, backup_status, check_drift,
+    analyze_context_budget, auto_fix_plaintext_secrets, backup_init, backup_pull, backup_push, backup_status, check_drift,
     compute_telemetry, detect_environments, detect_workspace_sdks,
     doctor, export_bundle, import_bundle, import_from_targets,
     inspect_agents, install_skill_from_git, install_skill_from_npx, list_secret_keys, list_snapshots, load_audit_log,
@@ -20,7 +20,7 @@ use specbox_core::{
     McpConfigFormat, McpServer, MemoryEntry, MemoryScope, PortableBundle, ProbeResult, Profile,
     ProfileComparison, ProjectScanReport, RemoteRegistryItem, RuleEntry, SandboxActionResult,
     SandboxEnv, ScheduleRunResult, ScheduledJob, SdkEntry, SdkLanguage, SecurityFinding,
-    SkillEntry, SkillSyncMode, SnapshotInfo, Store, TargetId, TelemetrySummary, ToolCallResult, ToolWorkflow,
+    SkillEntry, SkillSyncMode, SnapshotInfo, StarterPack, Store, TargetId, TelemetrySummary, ToolCallResult, ToolWorkflow,
     WorkflowRunResult,
 };
 
@@ -1025,6 +1025,31 @@ fn set_skills_settings(
     store.save_config(&cfg).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn migrate_skills_dir(new_dir: String) -> Result<usize, String> {
+    open_store()?
+        .migrate_skills_to_dir(PathBuf::from(new_dir))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn auto_fix_secrets() -> Result<usize, String> {
+    auto_fix_plaintext_secrets(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn export_starter_pack(profile_name: String) -> Result<String, String> {
+    let pack = specbox_core::export_starter_pack(&open_store()?, &profile_name)
+        .map_err(|e| e.to_string())?;
+    serde_json::to_string_pretty(&pack).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn import_starter_pack(json_str: String) -> Result<usize, String> {
+    let pack: StarterPack = serde_json::from_str(&json_str).map_err(|e| e.to_string())?;
+    specbox_core::import_starter_pack(&open_store()?, pack).map_err(|e| e.to_string())
+}
+
 fn main() {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
@@ -1186,6 +1211,10 @@ fn main() {
             install_skill_npx,
             get_skills_settings,
             set_skills_settings,
+            migrate_skills_dir,
+            auto_fix_secrets,
+            export_starter_pack,
+            import_starter_pack,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpecBox desktop app");

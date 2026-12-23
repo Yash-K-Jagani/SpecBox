@@ -346,6 +346,30 @@ impl Store {
         Ok(dest)
     }
 
+    /// Copies all skills from the current `skills_dir()` into `new_dir` and updates `central_skills_dir`.
+    pub fn migrate_skills_to_dir(&self, new_dir: PathBuf) -> Result<usize> {
+        let old_dir = self.skills_dir();
+        fs::create_dir_all(&new_dir)?;
+        let mut moved = 0usize;
+        if old_dir.exists() && old_dir != new_dir {
+            for entry in fs::read_dir(&old_dir)?.flatten() {
+                let src = entry.path();
+                if src.is_dir() && src.join("SKILL.md").exists() {
+                    let name = entry.file_name();
+                    let dest = new_dir.join(&name);
+                    if !dest.exists() {
+                        copy_dir_recursive(&src, &dest)?;
+                        moved += 1;
+                    }
+                }
+            }
+        }
+        let mut cfg = self.load_config()?;
+        cfg.central_skills_dir = Some(new_dir);
+        self.save_config(&cfg)?;
+        Ok(moved)
+    }
+
     pub fn create_skill_template(&self, name: &str, description: Option<&str>) -> Result<PathBuf> {
         validate_safe_name(name)?;
         let dest = self.skills_dir().join(name);

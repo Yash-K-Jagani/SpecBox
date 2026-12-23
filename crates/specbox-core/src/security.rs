@@ -2,7 +2,7 @@ use serde::Serialize;
 
 use crate::error::{Result, SpecBoxError};
 use crate::models::McpServer;
-use crate::secrets::{get_secret, list_secret_keys};
+use crate::secrets::{get_secret, list_secret_keys, set_secret};
 use crate::store::Store;
 
 /// Rejects path-traversal or separator characters in skill/rule/profile/MCP names.
@@ -158,4 +158,24 @@ pub fn security_audit(store: &Store) -> Result<Vec<SecurityFinding>> {
     }
 
     Ok(findings)
+}
+
+/// Moves any detected plaintext secrets in `mcps.toml` `env`/`headers` into the OS keyring
+/// and replaces them with `${secret:KEY}` placeholders.
+pub fn auto_fix_plaintext_secrets(store: &Store) -> Result<usize> {
+    let mut mcps = store.load_mcps()?;
+    let mut fixed = 0usize;
+    for srv in mcps.servers.values_mut() {
+        for (k, v) in srv.env.iter_mut().chain(srv.headers.iter_mut()) {
+            if detect_plaintext_secret(v).is_some() {
+                set_secret(store, k, v)?;
+                *v = format!("${{secret:{k}}}");
+                fixed += 1;
+            }
+        }
+    }
+    if fixed > 0 {
+        store.save_mcps(&mcps)?;
+    }
+    Ok(fixed)
 }
