@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Play, Plus, RefreshCw, Trash2, Pencil, Repeat, RotateCcw, Eraser } from "lucide-react";
+import { Play, Plus, RefreshCw, Trash2, Pencil, Repeat, RotateCcw, Eraser, Copy, Download, Search } from "lucide-react";
 import { api } from "../api";
 import type { AgentTask, ManagedAgent } from "../types";
 
@@ -16,6 +16,7 @@ export function AgenticManagerView({
   const [runningQueue, setRunningQueue] = useState(false);
   const [retryingFailed, setRetryingFailed] = useState(false);
   const [statusFilter, setStatusFilter] = useState<"all" | "queued" | "completed" | "failed">("all");
+  const [searchQuery, setSearchQuery] = useState("");
 
   // Task creation
   const [taskTitle, setTaskTitle] = useState("");
@@ -57,8 +58,17 @@ export function AgenticManagerView({
     reload();
   }, [reload]);
 
-  const filteredTasks =
-    statusFilter === "all" ? tasks : tasks.filter((t) => t.status === statusFilter);
+  const q = searchQuery.trim().toLowerCase();
+  const filteredTasks = tasks.filter((t) => {
+    if (statusFilter !== "all" && t.status !== statusFilter) return false;
+    if (!q) return true;
+    return (
+      t.title.toLowerCase().includes(q) ||
+      t.prompt.toLowerCase().includes(q) ||
+      (t.agent_id || "router").toLowerCase().includes(q) ||
+      (t.output || "").toLowerCase().includes(q)
+    );
+  });
   const selectedTask =
     filteredTasks.find((t) => t.id === selectedTaskId) ??
     tasks.find((t) => t.id === selectedTaskId) ??
@@ -67,6 +77,12 @@ export function AgenticManagerView({
   const queuedCount = tasks.filter((t) => t.status === "queued").length;
   const failedCount = tasks.filter((t) => t.status === "failed").length;
   const completedCount = tasks.filter((t) => t.status === "completed").length;
+  const runningCount = tasks.filter((t) => t.status === "running").length;
+  const timedTasks = tasks.filter((t) => t.duration_ms > 0);
+  const avgLatencyMs =
+    timedTasks.length > 0
+      ? Math.round(timedTasks.reduce((s, t) => s + t.duration_ms, 0) / timedTasks.length)
+      : 0;
 
   const resetAgentForm = () => {
     setEditingAgentId(null);
@@ -169,6 +185,46 @@ export function AgenticManagerView({
               <Eraser className="w-3.5 h-3.5" /> Clear Done ({completedCount})
             </button>
           )}
+          {runningCount > 0 && (
+            <button
+              onClick={async () => {
+                try {
+                  const recovered = await api.resetStuckRunningTasks();
+                  notify(`Recovered ${recovered} stuck task(s)`, "agentic", "info");
+                  reload();
+                } catch (e) {
+                  notify(String(e), "agentic", "error");
+                }
+              }}
+              className="px-2.5 py-1 rounded-md bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-xs text-amber-200 flex items-center gap-1.5 cursor-pointer"
+              title="Reset stuck running tasks back to queued"
+            >
+              <RotateCcw className="w-3.5 h-3.5" /> Recover ({runningCount})
+            </button>
+          )}
+          {tasks.length > 0 && (
+            <button
+              onClick={async () => {
+                try {
+                  const md = await api.exportTasksMarkdown();
+                  const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = "specbox-agentic-tasks.md";
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  notify("Exported task report as Markdown", "agentic", "ok");
+                } catch (e) {
+                  notify(String(e), "agentic", "error");
+                }
+              }}
+              className="px-2.5 py-1 rounded-md bg-[#131316] hover:bg-[#1c1c21] border border-[#222227] text-xs text-zinc-300 flex items-center gap-1.5 cursor-pointer"
+              title="Download task report as Markdown"
+            >
+              <Download className="w-3.5 h-3.5" /> Export MD
+            </button>
+          )}
           <button
             onClick={reload}
             className="px-2.5 py-1 rounded-md bg-[#131316] hover:bg-[#1c1c21] border border-[#222227] text-xs text-zinc-300 flex items-center gap-1.5 cursor-pointer"
@@ -248,6 +304,21 @@ export function AgenticManagerView({
                   </button>
                 );
               })}
+              {avgLatencyMs > 0 && (
+                <span className="ml-auto text-[11px] font-mono text-zinc-500">
+                  avg {avgLatencyMs}ms
+                </span>
+              )}
+            </div>
+
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search title, prompt, agent, or output..."
+                className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs"
+              />
             </div>
 
             <div className="flex-1 overflow-y-auto space-y-1.5 pr-0.5">
@@ -333,6 +404,21 @@ export function AgenticManagerView({
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
+                    {selectedTask.output && (
+                      <button
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(selectedTask.output || "");
+                            notify("Copied task output to clipboard", "agentic", "ok");
+                          } catch (e) {
+                            notify(String(e), "agentic", "error");
+                          }
+                        }}
+                        className="px-2 py-0.5 rounded border border-[#2a2a32] bg-[#131316] hover:bg-[#1c1c21] text-[11px] text-zinc-300 flex items-center gap-1 cursor-pointer"
+                      >
+                        <Copy className="w-3 h-3" /> Copy
+                      </button>
+                    )}
                     {selectedTask.status !== "queued" && selectedTask.status !== "running" && (
                       <button
                         onClick={async () => {

@@ -381,6 +381,57 @@ pub fn retry_failed_tasks(store: &Store) -> Result<Vec<AgentTask>> {
     Ok(results)
 }
 
+/// Resets any tasks stuck in `Running` (e.g. after an unexpected shutdown) back to `Queued`.
+pub fn reset_stuck_running_tasks(store: &Store) -> Result<usize> {
+    let mut tasks = load_agent_tasks(store)?;
+    let mut count = 0usize;
+    for t in &mut tasks {
+        if t.status == TaskStatus::Running {
+            t.status = TaskStatus::Queued;
+            t.stop_reason = Some("recovered".to_string());
+            count += 1;
+        }
+    }
+    if count > 0 {
+        save_all_tasks(store, &tasks)?;
+    }
+    Ok(count)
+}
+
+/// Keeps only the newest `keep_latest` tasks in `tasks.toml`, returning how many were pruned.
+pub fn prune_old_tasks(store: &Store, keep_latest: usize) -> Result<usize> {
+    let mut tasks = load_agent_tasks(store)?;
+    if tasks.len() <= keep_latest {
+        return Ok(0);
+    }
+    let removed = tasks.len() - keep_latest;
+    tasks.truncate(keep_latest);
+    save_all_tasks(store, &tasks)?;
+    Ok(removed)
+}
+
+/// Renders the task history as a concise Markdown report.
+pub fn export_tasks_markdown(store: &Store) -> Result<String> {
+    let tasks = load_agent_tasks(store)?;
+    let mut md = String::from("# SpecBox Agentic Task Report\n\n");
+    if tasks.is_empty() {
+        md.push_str("_No tasks recorded._\n");
+        return Ok(md);
+    }
+    for t in tasks {
+        let agent = t.agent_id.as_deref().unwrap_or("router");
+        let reason = t.stop_reason.as_deref().unwrap_or("-");
+        md.push_str(&format!(
+            "## {} ({:?})\n- **ID:** `{}`\n- **Agent:** `{}`\n- **Duration:** {}ms · **Attempts:** {} · **Stop Reason:** `{}`\n\n",
+            t.title, t.status, t.id, agent, t.duration_ms, t.attempts, reason
+        ));
+        if let Some(out) = t.output.as_deref() {
+            md.push_str(&format!("```\n{}\n```\n\n", out.trim()));
+        }
+    }
+    Ok(md)
+}
+
 /// Iteratively runs an agent on `goal`, feeding each output back as context for the next step,
 /// until `stop_phrase` appears (case-insensitive), output stagnates, or `max_iterations` is reached.
 pub fn run_continuous_goal_loop(

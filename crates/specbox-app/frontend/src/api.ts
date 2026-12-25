@@ -378,4 +378,6 @@ export const api = {
   clearCompletedTasks: () => invoke<number>("clear_completed_tasks"),
   requeueTask: (id: string) => invoke<AgentTask>("requeue_task", { id }),
   retryFailedTasks: () => invoke<AgentTask[]>("retry_failed_tasks"),
+  resetStuckRunningTasks: () => invoke<number>("reset_stuck_running_tasks"),
+  exportTasksMarkdown: () => invoke<string>("export_tasks_markdown"),
 };

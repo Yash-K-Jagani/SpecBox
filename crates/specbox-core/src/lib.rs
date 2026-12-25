@@ -70,10 +70,11 @@ pub use history::{list_resource_revisions, read_resource_revision, save_resource
 pub use hooks::{auto_switch_profile, load_hooks, remove_hook, run_hooks, save_hook, HookEvent, HookRule};
 pub use ide_sync::{detect_ide_extensions, ensure_ai_gitignore, IdeExtensionReport};
 pub use orchestrator::{
-    clear_completed_tasks, create_agent_task, load_agent_tasks, load_managed_agents,
-    remove_agent_task, remove_managed_agent, requeue_task, retry_failed_tasks, run_agent_pipeline,
-    run_agent_task, run_all_queued_tasks, run_continuous_goal_loop, run_task_with_retries,
-    save_managed_agent, AgentTask, ManagedAgent, TaskStatus,
+    clear_completed_tasks, create_agent_task, export_tasks_markdown, load_agent_tasks,
+    load_managed_agents, prune_old_tasks, remove_agent_task, remove_managed_agent, requeue_task,
+    reset_stuck_running_tasks, retry_failed_tasks, run_agent_pipeline, run_agent_task,
+    run_all_queued_tasks, run_continuous_goal_loop, run_task_with_retries, save_managed_agent,
+    AgentTask, ManagedAgent, TaskStatus,
 };
 pub use router::{load_model_router, run_routed_prompt, save_model_router, ModelEndpoint, ModelRouterConfig};
 pub use telemetry::{compute_telemetry, McpTelemetryStat, TelemetrySummary};

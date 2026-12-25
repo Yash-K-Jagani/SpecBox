@@ -16,12 +16,12 @@ use specbox_core::{
     backup_status, build_resource_graph, call_mcp_tool, check_drift, clear_completed_tasks,
     compare_profiles, compute_telemetry,
     create_agent_task, detect_environments, detect_environments_fresh, detect_workspace_sdks, discover_local_models, doctor, export_bundle,
-    export_encrypted_vault, export_starter_pack, export_team_manifest, import_bundle, import_encrypted_vault,
+    export_encrypted_vault, export_starter_pack, export_tasks_markdown, export_team_manifest, import_bundle, import_encrypted_vault,
     import_from_targets, import_starter_pack, import_team_manifest, inspect_agents, install_skill_from_git,
     install_skill_from_npx, lint_rules_and_skills, list_secret_keys, list_snapshots, load_agent_tasks, load_audit_log, load_environments,
     load_evals, load_guardrails, load_hooks, load_managed_agents, load_prompts, load_schedules, load_sdks, load_tools_cache,
     load_workflows, preview_sync_diffs, probe_mcp, pull_ollama_model, remove_agent_task, remove_eval, remove_hook,
-    remove_managed_agent, remove_prompt, remove_sandbox, remove_schedule, remove_sdk, remove_secret, remove_workflow, requeue_task, retry_failed_tasks, rollback_snapshot,
+    remove_managed_agent, remove_prompt, remove_sandbox, remove_schedule, remove_sdk, remove_secret, remove_workflow, requeue_task, reset_stuck_running_tasks, retry_failed_tasks, rollback_snapshot,
     run_agent_arena, run_agent_pipeline, run_agent_prompt, run_agent_task, run_all_queued_tasks,
     run_ci_gate, run_continuous_goal_loop, run_eval_suite, run_sandbox_action,
     run_schedule_now, run_workflow_by_id, save_eval, save_guardrails, save_hook, save_managed_agent, save_prompt, save_schedule,
@@ -200,6 +200,8 @@ pub async fn run_server(root: Option<PathBuf>, port: u16) -> anyhow::Result<()> 
         .route("/api/clear_completed_tasks", post(api_clear_completed_tasks))
         .route("/api/requeue_task", post(api_requeue_task))
         .route("/api/retry_failed_tasks", post(api_retry_failed_tasks))
+        .route("/api/reset_stuck_running_tasks", post(api_reset_stuck_running_tasks))
+        .route("/api/export_tasks_markdown", post(api_export_tasks_markdown))
         .route("/", get(serve_index))
         .route("/{*path}", get(serve_static))
         .with_state(state);
@@ -1165,4 +1167,12 @@ async fn api_requeue_task(State(s): State<Arc<AppState>>, Json(r): Json<IdReq>) 
 
 async fn api_retry_failed_tasks(State(s): State<Arc<AppState>>) -> Result<Json<Vec<AgentTask>>, (StatusCode, String)> {
     Ok(Json(retry_failed_tasks(&s.open_store()?).map_err(err500)?))
+}
+
+async fn api_reset_stuck_running_tasks(State(s): State<Arc<AppState>>) -> Result<Json<usize>, (StatusCode, String)> {
+    Ok(Json(reset_stuck_running_tasks(&s.open_store()?).map_err(err500)?))
+}
+
+async fn api_export_tasks_markdown(State(s): State<Arc<AppState>>) -> Result<Json<String>, (StatusCode, String)> {
+    Ok(Json(export_tasks_markdown(&s.open_store()?).map_err(err500)?))
 }

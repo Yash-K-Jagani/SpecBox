@@ -898,4 +898,17 @@ fn test_continuous_loop_and_queue_helpers() {
     let arch = after.iter().find(|a| a.id == "architect").unwrap();
     assert_eq!(arch.name, "Principal Architect");
     assert_eq!(arch.model, "qwen2.5-coder");
+
+    // reset_stuck_running_tasks returns 0 when none are running
+    assert_eq!(specbox_core::reset_stuck_running_tasks(&store).unwrap(), 0);
+
+    // export_tasks_markdown produces a valid report containing task titles
+    let md = specbox_core::export_tasks_markdown(&store).unwrap();
+    assert!(md.contains("# SpecBox Agentic Task Report"));
+    assert!(md.contains("T0"));
+
+    // prune_old_tasks keeps newest N entries
+    let pruned = specbox_core::prune_old_tasks(&store, 5).unwrap();
+    assert_eq!(pruned, 15);
+    assert_eq!(load_agent_tasks(&store).unwrap().len(), 5);
 }
