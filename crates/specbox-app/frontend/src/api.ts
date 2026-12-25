@@ -375,4 +375,7 @@ export const api = {
       stopPhrase,
       stop_phrase: stopPhrase,
     }),
+  clearCompletedTasks: () => invoke<number>("clear_completed_tasks"),
+  requeueTask: (id: string) => invoke<AgentTask>("requeue_task", { id }),
+  retryFailedTasks: () => invoke<AgentTask[]>("retry_failed_tasks"),
 };

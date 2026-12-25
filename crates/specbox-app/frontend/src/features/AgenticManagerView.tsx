@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Play, Plus, RefreshCw, Trash2, Pencil, Repeat } from "lucide-react";
+import { Play, Plus, RefreshCw, Trash2, Pencil, Repeat, RotateCcw, Eraser } from "lucide-react";
 import { api } from "../api";
 import type { AgentTask, ManagedAgent } from "../types";
 
@@ -14,6 +14,7 @@ export function AgenticManagerView({
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [runningId, setRunningId] = useState<string | null>(null);
   const [runningQueue, setRunningQueue] = useState(false);
+  const [retryingFailed, setRetryingFailed] = useState(false);
   const [statusFilter, setStatusFilter] = useState<"all" | "queued" | "completed" | "failed">("all");
 
   // Task creation
@@ -64,6 +65,8 @@ export function AgenticManagerView({
     filteredTasks[0] ??
     null;
   const queuedCount = tasks.filter((t) => t.status === "queued").length;
+  const failedCount = tasks.filter((t) => t.status === "failed").length;
+  const completedCount = tasks.filter((t) => t.status === "completed").length;
 
   const resetAgentForm = () => {
     setEditingAgentId(null);
@@ -107,7 +110,7 @@ export function AgenticManagerView({
           ))}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <button
             disabled={runningQueue || queuedCount === 0}
             onClick={async () => {
@@ -128,6 +131,44 @@ export function AgenticManagerView({
             <Play className="w-3.5 h-3.5" />
             {runningQueue ? "Running Queue..." : `Run All Queued (${queuedCount})`}
           </button>
+          {failedCount > 0 && (
+            <button
+              disabled={retryingFailed}
+              onClick={async () => {
+                setRetryingFailed(true);
+                try {
+                  const res = await api.retryFailedTasks();
+                  if (res.length > 0) setSelectedTaskId(res[res.length - 1].id);
+                  notify(`Retried ${res.length} failed task(s)`, "agentic", "ok");
+                  reload();
+                } catch (e) {
+                  notify(String(e), "agentic", "error");
+                } finally {
+                  setRetryingFailed(false);
+                }
+              }}
+              className="px-2.5 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-xs text-rose-200 flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              {retryingFailed ? "Retrying..." : `Retry Failed (${failedCount})`}
+            </button>
+          )}
+          {completedCount > 0 && (
+            <button
+              onClick={async () => {
+                try {
+                  const removed = await api.clearCompletedTasks();
+                  notify(`Cleared ${removed} completed task(s)`, "agentic", "ok");
+                  reload();
+                } catch (e) {
+                  notify(String(e), "agentic", "error");
+                }
+              }}
+              className="px-2.5 py-1 rounded-md bg-[#131316] hover:bg-[#1c1c21] border border-[#222227] text-xs text-zinc-300 flex items-center gap-1.5 cursor-pointer"
+            >
+              <Eraser className="w-3.5 h-3.5" /> Clear Done ({completedCount})
+            </button>
+          )}
           <button
             onClick={reload}
             className="px-2.5 py-1 rounded-md bg-[#131316] hover:bg-[#1c1c21] border border-[#222227] text-xs text-zinc-300 flex items-center gap-1.5 cursor-pointer"
@@ -287,11 +328,31 @@ export function AgenticManagerView({
                     <div className="text-sm font-semibold text-zinc-100">{selectedTask.title}</div>
                     <div className="text-[11px] font-mono text-zinc-500">
                       Agent: {selectedTask.agent_id || "Smart Router"} · {selectedTask.duration_ms}ms
+                      {selectedTask.attempts ? ` · ${selectedTask.attempts} attempt(s)` : ""}
+                      {selectedTask.stop_reason ? ` · stop: ${selectedTask.stop_reason}` : ""}
                     </div>
                   </div>
-                  <span className={`text-[11px] font-mono px-2 py-0.5 rounded border ${statusColor(selectedTask.status)}`}>
-                    {selectedTask.status}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {selectedTask.status !== "queued" && selectedTask.status !== "running" && (
+                      <button
+                        onClick={async () => {
+                          try {
+                            await api.requeueTask(selectedTask.id);
+                            notify(`Requeued '${selectedTask.title}'`, "agentic", "info");
+                            reload();
+                          } catch (e) {
+                            notify(String(e), "agentic", "error");
+                          }
+                        }}
+                        className="px-2 py-0.5 rounded border border-[#2a2a32] bg-[#131316] hover:bg-[#1c1c21] text-[11px] text-zinc-300 flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" /> Requeue
+                      </button>
+                    )}
+                    <span className={`text-[11px] font-mono px-2 py-0.5 rounded border ${statusColor(selectedTask.status)}`}>
+                      {selectedTask.status}
+                    </span>
+                  </div>
                 </div>
                 <div className="text-xs text-zinc-400 whitespace-pre-wrap">{selectedTask.prompt}</div>
                 {selectedTask.tool_calls_made.length > 0 && (

@@ -13,14 +13,15 @@ use std::sync::Arc;
 
 use specbox_core::{
     analyze_context_budget, auto_fix_plaintext_secrets, auto_switch_profile, backup_init, backup_pull, backup_push,
-    backup_status, build_resource_graph, call_mcp_tool, check_drift, compare_profiles, compute_telemetry,
+    backup_status, build_resource_graph, call_mcp_tool, check_drift, clear_completed_tasks,
+    compare_profiles, compute_telemetry,
     create_agent_task, detect_environments, detect_environments_fresh, detect_workspace_sdks, discover_local_models, doctor, export_bundle,
     export_encrypted_vault, export_starter_pack, export_team_manifest, import_bundle, import_encrypted_vault,
     import_from_targets, import_starter_pack, import_team_manifest, inspect_agents, install_skill_from_git,
     install_skill_from_npx, lint_rules_and_skills, list_secret_keys, list_snapshots, load_agent_tasks, load_audit_log, load_environments,
     load_evals, load_guardrails, load_hooks, load_managed_agents, load_prompts, load_schedules, load_sdks, load_tools_cache,
     load_workflows, preview_sync_diffs, probe_mcp, pull_ollama_model, remove_agent_task, remove_eval, remove_hook,
-    remove_managed_agent, remove_prompt, remove_sandbox, remove_schedule, remove_sdk, remove_secret, remove_workflow, rollback_snapshot,
+    remove_managed_agent, remove_prompt, remove_sandbox, remove_schedule, remove_sdk, remove_secret, remove_workflow, requeue_task, retry_failed_tasks, rollback_snapshot,
     run_agent_arena, run_agent_pipeline, run_agent_prompt, run_agent_task, run_all_queued_tasks,
     run_ci_gate, run_continuous_goal_loop, run_eval_suite, run_sandbox_action,
     run_schedule_now, run_workflow_by_id, save_eval, save_guardrails, save_hook, save_managed_agent, save_prompt, save_schedule,
@@ -196,6 +197,9 @@ pub async fn run_server(root: Option<PathBuf>, port: u16) -> anyhow::Result<()> 
         .route("/api/run_agent_pipeline", post(api_run_agent_pipeline))
         .route("/api/run_all_queued_tasks", post(api_run_all_queued_tasks))
         .route("/api/run_continuous_goal_loop", post(api_run_continuous_goal_loop))
+        .route("/api/clear_completed_tasks", post(api_clear_completed_tasks))
+        .route("/api/requeue_task", post(api_requeue_task))
+        .route("/api/retry_failed_tasks", post(api_retry_failed_tasks))
         .route("/", get(serve_index))
         .route("/{*path}", get(serve_static))
         .with_state(state);
@@ -1149,4 +1153,16 @@ struct GoalLoopReq {
 }
 async fn api_run_continuous_goal_loop(State(s): State<Arc<AppState>>, Json(r): Json<GoalLoopReq>) -> Result<Json<Vec<AgentTask>>, (StatusCode, String)> {
     Ok(Json(run_continuous_goal_loop(&s.open_store()?, r.agent_id, &r.goal, r.max_iterations, &r.stop_phrase).map_err(err500)?))
+}
+
+async fn api_clear_completed_tasks(State(s): State<Arc<AppState>>) -> Result<Json<usize>, (StatusCode, String)> {
+    Ok(Json(clear_completed_tasks(&s.open_store()?).map_err(err500)?))
+}
+
+async fn api_requeue_task(State(s): State<Arc<AppState>>, Json(r): Json<IdReq>) -> Result<Json<AgentTask>, (StatusCode, String)> {
+    Ok(Json(requeue_task(&s.open_store()?, &r.id).map_err(err500)?))
+}
+
+async fn api_retry_failed_tasks(State(s): State<Arc<AppState>>) -> Result<Json<Vec<AgentTask>>, (StatusCode, String)> {
+    Ok(Json(retry_failed_tasks(&s.open_store()?).map_err(err500)?))
 }

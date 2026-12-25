@@ -843,15 +843,59 @@ fn test_agentic_manager_agents_and_tasks() {
 
 #[test]
 fn test_continuous_loop_and_queue_helpers() {
-    use specbox_core::{run_all_queued_tasks, run_task_with_retries};
+    use specbox_core::{
+        clear_completed_tasks, create_agent_task, load_agent_tasks, load_managed_agents,
+        requeue_task, retry_failed_tasks, run_all_queued_tasks, run_task_with_retries,
+        save_managed_agent, ManagedAgent, TaskStatus,
+    };
+    use std::collections::BTreeSet;
 
     let tmp = TempDir::new().unwrap();
     let store = Store::init(tmp.path().join("s")).unwrap();
 
-    // Empty queue returns empty vec cleanly
-    let ran = run_all_queued_tasks(&store).unwrap();
-    assert!(ran.is_empty());
+    // Empty queue & failed retry helpers return cleanly
+    assert!(run_all_queued_tasks(&store).unwrap().is_empty());
+    assert!(retry_failed_tasks(&store).unwrap().is_empty());
 
     // Missing task ID returns Err
     assert!(run_task_with_retries(&store, "does-not-exist", 2).is_err());
+    assert!(requeue_task(&store, "does-not-exist").is_err());
+
+    // Collision-free atomic task IDs under tight creation loop
+    let mut ids = BTreeSet::new();
+    for i in 0..20 {
+        let t = create_agent_task(&store, format!("T{i}"), "work".into(), None).unwrap();
+        assert_eq!(t.attempts, 0);
+        assert!(ids.insert(t.id), "duplicate task id generated");
+    }
+    assert_eq!(load_agent_tasks(&store).unwrap().len(), 20);
+
+    // clear_completed_tasks ignores queued tasks
+    assert_eq!(clear_completed_tasks(&store).unwrap(), 0);
+
+    // requeue_task keeps task queued and clears stop_reason
+    let first_id = ids.iter().next().unwrap().clone();
+    let rq = requeue_task(&store, &first_id).unwrap();
+    assert_eq!(rq.status, TaskStatus::Queued);
+    assert!(rq.stop_reason.is_none());
+
+    // save_managed_agent updates existing persona in place
+    let before = load_managed_agents(&store).unwrap().len();
+    save_managed_agent(&store, ManagedAgent {
+        id: "architect".into(),
+        name: "Principal Architect".into(),
+        role: "Updated Role".into(),
+        provider: "ollama".into(),
+        model: "qwen2.5-coder".into(),
+        endpoint: None,
+        api_key_secret: None,
+        system_prompt: "Updated prompt.".into(),
+        max_turns: 6,
+        enabled: true,
+    }).unwrap();
+    let after = load_managed_agents(&store).unwrap();
+    assert_eq!(after.len(), before);
+    let arch = after.iter().find(|a| a.id == "architect").unwrap();
+    assert_eq!(arch.name, "Principal Architect");
+    assert_eq!(arch.model, "qwen2.5-coder");
 }

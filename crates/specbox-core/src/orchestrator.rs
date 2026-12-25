@@ -1,7 +1,25 @@
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TASK_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn next_task_id() -> String {
+    let seq = TASK_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("task-{}-{seq}", Utc::now().timestamp_millis())
+}
+
+fn write_atomic(path: &Path, content: &str) -> Result<()> {
+    let tmp = path.with_extension("toml.tmp");
+    fs::write(&tmp, content)?;
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.into());
+    }
+    Ok(())
+}
 
 use crate::agent_runner::{run_agent_prompt, AgentRunRequest};
 use crate::error::{Result, SpecBoxError};
@@ -58,6 +76,10 @@ pub struct AgentTask {
     pub tool_calls_made: Vec<String>,
     #[serde(default)]
     pub duration_ms: u64,
+    #[serde(default)]
+    pub attempts: u32,
+    #[serde(default)]
+    pub stop_reason: Option<String>,
     pub created_at: String,
     pub completed_at: Option<String>,
 }
@@ -138,9 +160,9 @@ pub fn save_managed_agent(store: &Store, agent: ManagedAgent) -> Result<()> {
     } else {
         agents.push(agent);
     }
-    fs::write(
-        agents_path(store),
-        toml::to_string_pretty(&ManagedAgentStore { agents })?,
+    write_atomic(
+        &agents_path(store),
+        &toml::to_string_pretty(&ManagedAgentStore { agents })?,
     )?;
     Ok(())
 }
@@ -152,9 +174,9 @@ pub fn remove_managed_agent(store: &Store, id: &str) -> Result<()> {
     if agents.len() == before {
         return Err(SpecBoxError::NotFound(format!("managed agent '{id}'")));
     }
-    fs::write(
-        agents_path(store),
-        toml::to_string_pretty(&ManagedAgentStore { agents })?,
+    write_atomic(
+        &agents_path(store),
+        &toml::to_string_pretty(&ManagedAgentStore { agents })?,
     )?;
     Ok(())
 }
@@ -170,9 +192,9 @@ pub fn load_agent_tasks(store: &Store) -> Result<Vec<AgentTask>> {
 }
 
 fn save_all_tasks(store: &Store, tasks: &[AgentTask]) -> Result<()> {
-    fs::write(
-        tasks_path(store),
-        toml::to_string_pretty(&AgentTaskStore {
+    write_atomic(
+        &tasks_path(store),
+        &toml::to_string_pretty(&AgentTaskStore {
             tasks: tasks.to_vec(),
         })?,
     )?;
@@ -187,7 +209,7 @@ pub fn create_agent_task(
 ) -> Result<AgentTask> {
     let mut tasks = load_agent_tasks(store)?;
     let task = AgentTask {
-        id: format!("task-{}", Utc::now().timestamp_millis()),
+        id: next_task_id(),
         title,
         prompt,
         agent_id,
@@ -195,6 +217,8 @@ pub fn create_agent_task(
         output: None,
         tool_calls_made: Vec::new(),
         duration_ms: 0,
+        attempts: 0,
+        stop_reason: None,
         created_at: Utc::now().to_rfc3339(),
         completed_at: None,
     };
@@ -223,6 +247,7 @@ pub fn run_agent_task(store: &Store, task_id: &str) -> Result<AgentTask> {
         .ok_or_else(|| SpecBoxError::NotFound(format!("agent task '{task_id}'")))?;
 
     tasks[idx].status = TaskStatus::Running;
+    tasks[idx].attempts = tasks[idx].attempts.saturating_add(1);
     let prompt = tasks[idx].prompt.clone();
     let agent_id = tasks[idx].agent_id.clone();
     save_all_tasks(store, &tasks)?;
@@ -314,8 +339,50 @@ pub fn run_all_queued_tasks(store: &Store) -> Result<Vec<AgentTask>> {
     Ok(results)
 }
 
+/// Removes all `Completed` tasks from `tasks.toml` and returns the count removed.
+pub fn clear_completed_tasks(store: &Store) -> Result<usize> {
+    let mut tasks = load_agent_tasks(store)?;
+    let before = tasks.len();
+    tasks.retain(|t| t.status != TaskStatus::Completed);
+    let removed = before - tasks.len();
+    if removed > 0 {
+        save_all_tasks(store, &tasks)?;
+    }
+    Ok(removed)
+}
+
+/// Resets a task back to `Queued` so it can be re-executed.
+pub fn requeue_task(store: &Store, task_id: &str) -> Result<AgentTask> {
+    let mut tasks = load_agent_tasks(store)?;
+    let idx = tasks
+        .iter()
+        .position(|t| t.id == task_id)
+        .ok_or_else(|| SpecBoxError::NotFound(format!("agent task '{task_id}'")))?;
+    tasks[idx].status = TaskStatus::Queued;
+    tasks[idx].stop_reason = None;
+    let updated = tasks[idx].clone();
+    save_all_tasks(store, &tasks)?;
+    Ok(updated)
+}
+
+/// Re-runs every currently `Failed` task in FIFO order.
+pub fn retry_failed_tasks(store: &Store) -> Result<Vec<AgentTask>> {
+    let mut failed_ids: Vec<String> = load_agent_tasks(store)?
+        .into_iter()
+        .filter(|t| t.status == TaskStatus::Failed)
+        .map(|t| t.id)
+        .collect();
+    failed_ids.reverse();
+    let mut results = Vec::new();
+    for id in failed_ids {
+        requeue_task(store, &id)?;
+        results.push(run_agent_task(store, &id)?);
+    }
+    Ok(results)
+}
+
 /// Iteratively runs an agent on `goal`, feeding each output back as context for the next step,
-/// until `stop_phrase` appears in the output or `max_iterations` is reached.
+/// until `stop_phrase` appears (case-insensitive), output stagnates, or `max_iterations` is reached.
 pub fn run_continuous_goal_loop(
     store: &Store,
     agent_id: Option<String>,
@@ -323,13 +390,15 @@ pub fn run_continuous_goal_loop(
     max_iterations: usize,
     stop_phrase: &str,
 ) -> Result<Vec<AgentTask>> {
-    let iters = max_iterations.clamp(1, 10);
+    let iters = max_iterations.clamp(1, 20);
     let stop = if stop_phrase.trim().is_empty() {
         "DONE"
     } else {
         stop_phrase.trim()
     };
+    let stop_lower = stop.to_ascii_lowercase();
     let mut prev_output = String::new();
+    let mut prev_trimmed = String::new();
     let mut history = Vec::new();
 
     for i in 1..=iters {
@@ -349,13 +418,38 @@ pub fn run_continuous_goal_loop(
             prompt,
             agent_id.clone(),
         )?;
-        let done = run_agent_task(store, &created.id)?;
+        let mut done = run_agent_task(store, &created.id)?;
         let out_text = done.output.clone().unwrap_or_default();
+        let trimmed = out_text.trim().to_string();
         let failed = done.status == TaskStatus::Failed;
-        let finished = out_text.contains(stop);
+        let matched_stop = out_text.to_ascii_lowercase().contains(&stop_lower);
+        let stagnated = i > 1 && !trimmed.is_empty() && trimmed == prev_trimmed;
+
+        let reason = if failed {
+            Some("failed".to_string())
+        } else if matched_stop {
+            Some("stop_phrase".to_string())
+        } else if stagnated {
+            Some("stagnated".to_string())
+        } else if i == iters {
+            Some("max_iterations".to_string())
+        } else {
+            None
+        };
+
+        if reason.is_some() {
+            done.stop_reason = reason.clone();
+            let mut tasks = load_agent_tasks(store)?;
+            if let Some(t) = tasks.iter_mut().find(|t| t.id == done.id) {
+                t.stop_reason = reason;
+                save_all_tasks(store, &tasks)?;
+            }
+        }
+
         prev_output = out_text;
+        prev_trimmed = trimmed;
         history.push(done);
-        if failed || finished {
+        if failed || matched_stop || stagnated {
             break;
         }
     }

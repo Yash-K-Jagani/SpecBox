@@ -515,6 +515,8 @@ export interface AgentTask {
   output?: string | null;
   tool_calls_made: string[];
   duration_ms: number;
+  attempts?: number;
+  stop_reason?: string | null;
   created_at: string;
   completed_at?: string | null;
 }

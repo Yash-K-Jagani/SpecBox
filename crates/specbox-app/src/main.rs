@@ -1146,6 +1146,21 @@ fn run_continuous_goal_loop(
     .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn clear_completed_tasks() -> Result<usize, String> {
+    specbox_core::clear_completed_tasks(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn requeue_task(id: String) -> Result<AgentTask, String> {
+    specbox_core::requeue_task(&open_store()?, &id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn retry_failed_tasks() -> Result<Vec<AgentTask>, String> {
+    specbox_core::retry_failed_tasks(&open_store()?).map_err(|e| e.to_string())
+}
+
 fn main() {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
@@ -1326,6 +1341,9 @@ fn main() {
             run_agent_pipeline,
             run_all_queued_tasks,
             run_continuous_goal_loop,
+            clear_completed_tasks,
+            requeue_task,
+            retry_failed_tasks,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpecBox desktop app");
