@@ -9,9 +9,10 @@ use crate::error::Result;
 use crate::guardrails::load_audit_log;
 use crate::store::Store;
 
-fn telemetry_cache() -> &'static Mutex<HashMap<PathBuf, (Option<SystemTime>, u64, TelemetrySummary)>> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Option<SystemTime>, u64, TelemetrySummary)>>> =
-        OnceLock::new();
+type TelemetryCacheMap = HashMap<PathBuf, (Option<SystemTime>, u64, TelemetrySummary)>;
+
+fn telemetry_cache() -> &'static Mutex<TelemetryCacheMap> {
+    static CACHE: OnceLock<Mutex<TelemetryCacheMap>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -112,7 +113,7 @@ pub fn compute_telemetry(store: &Store) -> Result<TelemetrySummary> {
             p95_latency_ms: p95,
         });
     }
-    by_mcp.sort_by(|a, b| b.calls.cmp(&a.calls));
+    by_mcp.sort_by_key(|a| std::cmp::Reverse(a.calls));
 
     let summary = TelemetrySummary {
         total_calls,

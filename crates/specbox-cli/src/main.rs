@@ -841,7 +841,7 @@ fn main() -> Result<()> {
                         .entries
                         .into_iter()
                         .filter(|m| {
-                            q.as_ref().map_or(true, |needle| {
+                            q.as_ref().is_none_or(|needle| {
                                 m.title.to_ascii_lowercase().contains(needle)
                                     || m.content.to_ascii_lowercase().contains(needle)
                                     || m.tags.iter().any(|t| t.to_ascii_lowercase().contains(needle))

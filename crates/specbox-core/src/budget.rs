@@ -26,7 +26,7 @@ pub struct ContextBudgetReport {
 }
 
 fn estimate_tokens(chars: usize) -> usize {
-    (chars + 3) / 4
+    chars.div_ceil(4)
 }
 
 /// Estimates how many context-window tokens the active profile's MCP tool schemas,
@@ -120,7 +120,7 @@ pub fn analyze_context_budget(
         });
     }
 
-    items.sort_by(|a, b| b.tokens.cmp(&a.tokens));
+    items.sort_by_key(|a| std::cmp::Reverse(a.tokens));
     let total_tokens = mcp_tools_tokens + skills_tokens + rules_tokens + memory_tokens;
 
     if total_tokens > 12_000 {

@@ -359,13 +359,13 @@ pub fn export_starter_pack(store: &Store, profile_name: &str) -> Result<StarterP
     let all_mcps = store.load_mcps()?.servers;
     let mcps: BTreeMap<String, McpServer> = all_mcps
         .into_iter()
-        .filter(|(name, _)| profile.mcps.as_ref().map_or(true, |list| list.contains(name)))
+        .filter(|(name, _)| profile.mcps.as_ref().is_none_or(|list| list.contains(name)))
         .map(|(k, v)| (k, mask_mcp_secrets(&v)))
         .collect();
 
     let mut skills = BTreeMap::new();
     for s in store.list_skills()? {
-        if profile.skills.as_ref().map_or(true, |list| list.contains(&s.name)) {
+        if profile.skills.as_ref().is_none_or(|list| list.contains(&s.name)) {
             if let Ok(content) = store.read_skill_content(&s.name) {
                 skills.insert(s.name, content);
             }
@@ -375,7 +375,7 @@ pub fn export_starter_pack(store: &Store, profile_name: &str) -> Result<StarterP
     let rules: Vec<RuleEntry> = store
         .list_rules()?
         .into_iter()
-        .filter(|r| profile.rules.as_ref().map_or(true, |list| list.contains(&r.name)))
+        .filter(|r| profile.rules.as_ref().is_none_or(|list| list.contains(&r.name)))
         .collect();
 
     Ok(StarterPack {

@@ -66,17 +66,15 @@ impl TargetSpec {
                 return true;
             }
         }
-        self.skills_dir.as_ref().map_or(false, |d| d.exists())
+        self.skills_dir.as_ref().is_some_and(|d| d.exists())
     }
 }
 
 fn home_fallback(p: &Path) -> &Path {
     // Avoid treating `~/` itself (e.g. for `~/.claude.json`) as "detected" just because `~` exists.
-    directories::BaseDirs::new()
+    if directories::BaseDirs::new()
         .map(|d| d.home_dir() == p)
-        .unwrap_or(false)
-        .then_some(p)
-        .unwrap_or_else(|| Path::new(""))
+        .unwrap_or(false) { p } else { Path::new("") }
 }
 
 fn default_spec(id: TargetId, home: &Path) -> Result<TargetSpec> {

@@ -22,7 +22,7 @@ pub struct LintReport {
 }
 
 fn est_tokens(chars: usize) -> usize {
-    (chars + 3) / 4
+    chars.div_ceil(4)
 }
 
 /// Lints all enabled Rules and Skills for missing headers/frontmatter, duplicate lines,

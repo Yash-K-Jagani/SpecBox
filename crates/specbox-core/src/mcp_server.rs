@@ -278,7 +278,7 @@ fn handle_tool_call(store: &Store, home_dir: &Path, name: &str, args: &Value) ->
                 .entries
                 .into_iter()
                 .filter(|m| {
-                    q.as_ref().map_or(true, |needle| {
+                    q.as_ref().is_none_or(|needle| {
                         m.title.to_ascii_lowercase().contains(needle)
                             || m.content.to_ascii_lowercase().contains(needle)
                             || m.tags.iter().any(|t| t.to_ascii_lowercase().contains(needle))
@@ -300,7 +300,7 @@ fn handle_tool_call(store: &Store, home_dir: &Path, name: &str, args: &Value) ->
             let sdks = load_sdks(store)?.sdks;
             let filtered_sdks: Vec<_> = sdks
                 .into_iter()
-                .filter(|s| filter.map_or(true, |lang| s.language == lang))
+                .filter(|s| filter.is_none_or(|lang| s.language == lang))
                 .collect();
             let detected = detect_environments();
             let available_runtimes: Vec<_> = detected

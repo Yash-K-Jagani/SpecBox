@@ -110,7 +110,7 @@ pub fn call_mcp_tool(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| SpecBoxError::Io(io::Error::new(io::ErrorKind::Other, format!("spawn `{cmd}`: {e}"))))?;
+        .map_err(|e| SpecBoxError::Io(io::Error::other(format!("spawn `{cmd}`: {e}"))))?;
 
     if let Some(mut stdin) = child.stdin.take() {
         let init_req = json!({
@@ -257,7 +257,7 @@ impl WarmWorker {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| SpecBoxError::Io(io::Error::new(io::ErrorKind::Other, format!("spawn `{cmd}`: {e}"))))?;
+            .map_err(|e| SpecBoxError::Io(io::Error::other(format!("spawn `{cmd}`: {e}"))))?;
 
         let mut stdin = child
             .stdin

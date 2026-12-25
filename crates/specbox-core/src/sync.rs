@@ -227,8 +227,9 @@ pub fn sync_all(
         None
     };
 
+    type SyncThreadResult = Result<(Option<TargetId>, Vec<String>, Vec<String>, TargetSyncSummary)>;
     let skill_sync_mode = cfg.skill_sync_mode;
-    let results: Vec<Result<(Option<TargetId>, Vec<String>, Vec<String>, TargetSyncSummary)>> =
+    let results: Vec<SyncThreadResult> =
         std::thread::scope(|scope| {
             let handles: Vec<_> = prepared
                 .into_iter()
@@ -332,7 +333,8 @@ pub fn import_from_targets(store: &Store, home_dir: &Path) -> Result<ImportRepor
         .filter_map(|&tid| TargetSpec::resolve(tid, home_dir, &cfg).ok().map(|s| (tid, s)))
         .collect();
 
-    let scanned: Vec<(TargetId, BTreeMap<String, McpServer>, Vec<(String, PathBuf)>)> =
+    type TargetScanItem = (TargetId, BTreeMap<String, McpServer>, Vec<(String, PathBuf)>);
+    let scanned: Vec<TargetScanItem> =
         std::thread::scope(|scope| {
             let handles: Vec<_> = target_specs
                 .iter()
@@ -535,7 +537,7 @@ pub fn preview_sync_diffs(
             .filter(|(_, srv)| {
                 srv.targets
                     .as_ref()
-                    .map_or(true, |list| list.contains(&target_id))
+                    .is_none_or(|list| list.contains(&target_id))
             })
             .map(|(k, v)| (k.clone(), resolve_mcp_secrets(v)))
             .collect();
@@ -603,7 +605,7 @@ pub fn preview_sync_diffs(
             let target_rules: Vec<_> = bundle
                 .rules
                 .iter()
-                .filter(|r| cfg.rule_targets.get(&r.name).is_none())
+                .filter(|r| !cfg.rule_targets.contains_key(&r.name))
                 .cloned()
                 .collect();
             let target_block = render_instructions_block_parts(&target_rules, &bundle.memories);

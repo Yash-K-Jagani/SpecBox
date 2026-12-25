@@ -696,10 +696,10 @@ impl Store {
             let in_profile = profile
                 .mcps
                 .as_ref()
-                .map_or(true, |list| list.contains(&name));
+                .is_none_or(|list| list.contains(&name));
             let in_project = project_cfg
                 .as_ref()
-                .map_or(false, |p| p.mcps.contains(&name));
+                .is_some_and(|p| p.mcps.contains(&name));
             if in_profile || in_project {
                 mcps.insert(name, srv);
             }
@@ -715,10 +715,10 @@ impl Store {
                 let in_profile = profile
                     .skills
                     .as_ref()
-                    .map_or(true, |list| list.contains(&s.name));
+                    .is_none_or(|list| list.contains(&s.name));
                 let in_project = project_cfg
                     .as_ref()
-                    .map_or(false, |p| p.skills.contains(&s.name));
+                    .is_some_and(|p| p.skills.contains(&s.name));
                 in_profile || in_project
             })
             .collect();
@@ -733,10 +733,10 @@ impl Store {
                 let in_profile = profile
                     .rules
                     .as_ref()
-                    .map_or(true, |list| list.contains(&r.name));
+                    .is_none_or(|list| list.contains(&r.name));
                 let in_project = project_cfg
                     .as_ref()
-                    .map_or(false, |p| p.rules.contains(&r.name));
+                    .is_some_and(|p| p.rules.contains(&r.name));
                 in_profile || in_project
             })
             .collect();
@@ -758,7 +758,7 @@ impl Store {
                         _ => false,
                     },
                 };
-                let tag_ok = profile.memory_tags.as_ref().map_or(true, |tags| {
+                let tag_ok = profile.memory_tags.as_ref().is_none_or(|tags| {
                     m.tags.iter().any(|t| tags.contains(t))
                 });
                 scope_ok && tag_ok
@@ -778,11 +778,11 @@ impl Store {
 pub fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
     fs::create_dir_all(dst)?;
     for entry in walkdir::WalkDir::new(src) {
-        let entry = entry.map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+        let entry = entry.map_err(std::io::Error::other)?;
         let rel = entry
             .path()
             .strip_prefix(src)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            .map_err(std::io::Error::other)?;
         let target = dst.join(rel);
         if entry.file_type().is_dir() {
             fs::create_dir_all(&target)?;

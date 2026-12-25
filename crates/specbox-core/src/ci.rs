@@ -53,7 +53,7 @@ pub fn run_ci_gate(
     });
 
     let budget = analyze_context_budget(store, project_dir)?;
-    let budget_ok = max_tokens.map_or(true, |limit| budget.total_tokens <= limit);
+    let budget_ok = max_tokens.is_none_or(|limit| budget.total_tokens <= limit);
     checks.push(CiCheck {
         name: "context_budget".to_string(),
         passed: budget_ok,
