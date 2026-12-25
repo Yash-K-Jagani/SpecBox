@@ -490,3 +490,31 @@ export interface PromptTemplate {
   body: string;
   tags: string[];
 }
+
+export interface ManagedAgent {
+  id: string;
+  name: string;
+  role: string;
+  provider: string;
+  model: string;
+  endpoint?: string | null;
+  api_key_secret?: string | null;
+  system_prompt: string;
+  max_turns: number;
+  enabled: boolean;
+}
+
+export type TaskStatus = "queued" | "running" | "completed" | "failed";
+
+export interface AgentTask {
+  id: string;
+  title: string;
+  prompt: string;
+  agent_id?: string | null;
+  status: TaskStatus;
+  output?: string | null;
+  tool_calls_made: string[];
+  duration_ms: number;
+  created_at: string;
+  completed_at?: string | null;
+}

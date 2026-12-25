@@ -801,3 +801,42 @@ fn test_history_ide_sync_and_model_router() {
     }).unwrap();
     assert_eq!(load_model_router(&store).unwrap().chain[0].model, "qwen2.5-coder:7b");
 }
+
+#[test]
+fn test_agentic_manager_agents_and_tasks() {
+    use specbox_core::{
+        create_agent_task, load_agent_tasks, load_managed_agents, remove_agent_task,
+        save_managed_agent, ManagedAgent, TaskStatus,
+    };
+
+    let tmp = TempDir::new().unwrap();
+    let store = Store::init(tmp.path().join("s")).unwrap();
+
+    // Default team seeded automatically
+    let defaults = load_managed_agents(&store).unwrap();
+    assert!(defaults.iter().any(|a| a.id == "architect"));
+    assert!(defaults.iter().any(|a| a.id == "reviewer"));
+    assert!(defaults.iter().any(|a| a.id == "debugger"));
+
+    // Custom agent save
+    save_managed_agent(&store, ManagedAgent {
+        id: "secops".into(),
+        name: "SecOps".into(),
+        role: "Security Auditor".into(),
+        provider: "ollama".into(),
+        model: "llama3.2".into(),
+        endpoint: None,
+        api_key_secret: None,
+        system_prompt: "Audit everything.".into(),
+        max_turns: 3,
+        enabled: true,
+    }).unwrap();
+    assert_eq!(load_managed_agents(&store).unwrap().len(), 4);
+
+    // Task queue CRUD
+    let t = create_agent_task(&store, "Audit".into(), "Check auth".into(), Some("secops".into())).unwrap();
+    assert_eq!(t.status, TaskStatus::Queued);
+    assert_eq!(load_agent_tasks(&store).unwrap().len(), 1);
+    remove_agent_task(&store, &t.id).unwrap();
+    assert!(load_agent_tasks(&store).unwrap().is_empty());
+}

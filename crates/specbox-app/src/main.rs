@@ -8,15 +8,15 @@ use specbox_core::{
     analyze_context_budget, auto_fix_plaintext_secrets, backup_init, backup_pull, backup_push, backup_status, build_resource_graph, check_drift,
     compute_telemetry, detect_environments, detect_environments_fresh, detect_workspace_sdks,
     doctor, export_bundle, import_bundle, import_from_targets,
-    inspect_agents, install_skill_from_git, install_skill_from_npx, list_secret_keys, list_snapshots, load_audit_log,
-    load_environments, load_evals, load_guardrails, load_hooks, load_prompts, load_schedules, load_sdks,
+    inspect_agents, install_skill_from_git, install_skill_from_npx, list_secret_keys, list_snapshots, load_agent_tasks, load_audit_log,
+    load_environments, load_evals, load_guardrails, load_hooks, load_managed_agents, load_prompts, load_schedules, load_sdks,
     load_tools_cache, load_workflows, preview_sync_diffs, probe_mcp, pull_ollama_model,
-    remove_eval, remove_hook, remove_prompt, remove_sandbox, remove_schedule, remove_sdk, remove_secret,
+    remove_agent_task, remove_eval, remove_hook, remove_managed_agent, remove_prompt, remove_sandbox, remove_schedule, remove_sdk, remove_secret,
     remove_workflow, rollback_snapshot, run_eval_suite, run_sandbox_action, run_workflow_by_id,
     save_tools_cache_entry, security_audit, set_secret, sync_all, upsert_sandbox, upsert_sdk,
-    AgentRunRequest, AgentRunResult, AgentStatus, ArenaResult, AuditEntry, BackupStatus,
+    AgentRunRequest, AgentRunResult, AgentStatus, AgentTask, ArenaResult, AuditEntry, BackupStatus,
     CiGateReport, ContextBudgetReport, CustomTarget, DriftItem, EnvDiscoveryReport, EnvKind,
-    EvalCase, EvalResult, FileDiff, GuardrailsConfig, HookRule, LintReport, LocalInferenceReport,
+    EvalCase, EvalResult, FileDiff, GuardrailsConfig, HookRule, LintReport, LocalInferenceReport, ManagedAgent,
     McpConfigFormat, McpServer, MemoryEntry, MemoryScope, PortableBundle, ProbeResult, Profile,
     ProfileComparison, ProjectScanReport, PromptTemplate, RemoteRegistryItem, ResourceGraph, RuleEntry, SandboxActionResult,
     SandboxEnv, ScheduleRunResult, ScheduledJob, SdkEntry, SdkLanguage, SecurityFinding,
@@ -1075,6 +1075,55 @@ fn detect_envs_fresh() -> EnvDiscoveryReport {
     detect_environments_fresh()
 }
 
+#[tauri::command]
+fn list_managed_agents() -> Result<Vec<ManagedAgent>, String> {
+    load_managed_agents(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn save_managed_agent(agent: ManagedAgent) -> Result<(), String> {
+    specbox_core::save_managed_agent(&open_store()?, agent).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_managed_agent(id: String) -> Result<(), String> {
+    remove_managed_agent(&open_store()?, &id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_agent_tasks() -> Result<Vec<AgentTask>, String> {
+    load_agent_tasks(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn create_agent_task(
+    title: String,
+    prompt: String,
+    agent_id: Option<String>,
+) -> Result<AgentTask, String> {
+    specbox_core::create_agent_task(&open_store()?, title, prompt, agent_id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_agent_task(id: String) -> Result<(), String> {
+    remove_agent_task(&open_store()?, &id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn run_agent_task(id: String) -> Result<AgentTask, String> {
+    specbox_core::run_agent_task(&open_store()?, &id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn run_agent_pipeline(
+    agent_ids: Vec<String>,
+    initial_prompt: String,
+) -> Result<Vec<AgentTask>, String> {
+    specbox_core::run_agent_pipeline(&open_store()?, &agent_ids, &initial_prompt)
+        .map_err(|e| e.to_string())
+}
+
 fn main() {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
@@ -1245,6 +1294,14 @@ fn main() {
             save_prompt,
             delete_prompt,
             detect_envs_fresh,
+            list_managed_agents,
+            save_managed_agent,
+            delete_managed_agent,
+            list_agent_tasks,
+            create_agent_task,
+            delete_agent_task,
+            run_agent_task,
+            run_agent_pipeline,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpecBox desktop app");

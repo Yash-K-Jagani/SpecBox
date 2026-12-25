@@ -2,6 +2,7 @@ import type {
   AgentRunRequest,
   AgentRunResult,
   AgentStatus,
+  AgentTask,
   ArenaResult,
   AuditEntry,
   BackupStatus,
@@ -18,6 +19,7 @@ import type {
   HookRule,
   LintReport,
   LocalInferenceReport,
+  ManagedAgent,
   McpServer,
   MemoryEntry,
   ProbeResult,
@@ -342,4 +344,19 @@ export const api = {
   savePrompt: (prompt: PromptTemplate) => invoke<void>("save_prompt", { prompt }),
   deletePrompt: (id: string) => invoke<void>("delete_prompt", { id }),
   detectEnvsFresh: () => invoke<EnvDiscoveryReport>("detect_envs_fresh"),
+  listManagedAgents: () => invoke<ManagedAgent[]>("list_managed_agents"),
+  saveManagedAgent: (agent: ManagedAgent) => invoke<void>("save_managed_agent", { agent }),
+  deleteManagedAgent: (id: string) => invoke<void>("delete_managed_agent", { id }),
+  listAgentTasks: () => invoke<AgentTask[]>("list_agent_tasks"),
+  createAgentTask: (title: string, prompt: string, agentId: string | null) =>
+    invoke<AgentTask>("create_agent_task", { title, prompt, agentId, agent_id: agentId }),
+  deleteAgentTask: (id: string) => invoke<void>("delete_agent_task", { id }),
+  runAgentTask: (id: string) => invoke<AgentTask>("run_agent_task", { id }),
+  runAgentPipeline: (agentIds: string[], initialPrompt: string) =>
+    invoke<AgentTask[]>("run_agent_pipeline", {
+      agentIds,
+      agent_ids: agentIds,
+      initialPrompt,
+      initial_prompt: initialPrompt,
+    }),
 };

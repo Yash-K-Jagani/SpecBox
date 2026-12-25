@@ -46,6 +46,7 @@ import { CommandPalette, type PaletteItem } from "./components/CommandPalette";
 import { DiffDrawer } from "./components/DiffDrawer";
 import { MarkdownPreview } from "./components/MarkdownPreview";
 import { McpEditorDrawer } from "./components/McpEditorDrawer";
+import { AgenticManagerView } from "./features/AgenticManagerView";
 import { PromptStudioCard } from "./features/PromptStudioCard";
 import { ResourceGraphCard } from "./features/ResourceGraphCard";
 import type {
@@ -110,7 +111,8 @@ type TabId =
   | "secrets"
   | "snapshots"
   | "doctor"
-  | "runner";
+  | "runner"
+  | "agentic";
 
 const NAV_ITEMS: {
   id: TabId;
@@ -121,6 +123,7 @@ const NAV_ITEMS: {
   sub: string;
 }[] = [
   { id: "overview", group: "Workspace", code: "SB", badgeColor: "bg-sky-500/20 text-sky-300", label: "Overview", sub: "control-plane" },
+  { id: "agentic", group: "Workspace", code: "AM", badgeColor: "bg-amber-500/20 text-amber-300", label: "Agentic", sub: "tasks & team" },
   { id: "runner", group: "Workspace", code: "RN", badgeColor: "bg-pink-500/20 text-pink-300", label: "Runner", sub: "agent & llms" },
   { id: "catalog", group: "Workspace", code: "CT", badgeColor: "bg-fuchsia-500/20 text-fuchsia-300", label: "Catalog", sub: "presets & registry" },
   { id: "agents", group: "Stack", code: "AG", badgeColor: "bg-emerald-500/20 text-emerald-300", label: "Agents", sub: "10 clients" },
@@ -4665,6 +4668,8 @@ export default function App() {
                   <PromptStudioCard onUsePrompt={(b) => setRunPrompt(b)} notify={notify} />
                 </div>
               )}
+
+              {tab === "agentic" && <AgenticManagerView notify={notify} />}
 
               {tab === "catalog" && (() => {
                 const q = catalogSearch.trim().toLowerCase();

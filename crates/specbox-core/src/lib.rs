@@ -14,6 +14,7 @@ pub mod linter;
 pub mod local_models;
 pub mod mcp_server;
 pub mod models;
+pub mod orchestrator;
 pub mod probe;
 pub mod process_util;
 pub mod prompts;
@@ -68,6 +69,11 @@ pub use evals::{load_evals, remove_eval, run_eval_suite, save_eval, EvalCase, Ev
 pub use history::{list_resource_revisions, read_resource_revision, save_resource_revision, RevisionInfo};
 pub use hooks::{auto_switch_profile, load_hooks, remove_hook, run_hooks, save_hook, HookEvent, HookRule};
 pub use ide_sync::{detect_ide_extensions, ensure_ai_gitignore, IdeExtensionReport};
+pub use orchestrator::{
+    create_agent_task, load_agent_tasks, load_managed_agents, remove_agent_task,
+    remove_managed_agent, run_agent_pipeline, run_agent_task, save_managed_agent, AgentTask,
+    ManagedAgent, TaskStatus,
+};
 pub use router::{load_model_router, run_routed_prompt, save_model_router, ModelEndpoint, ModelRouterConfig};
 pub use telemetry::{compute_telemetry, McpTelemetryStat, TelemetrySummary};
 pub use workflows::{

@@ -13,12 +13,12 @@ use specbox_core::{
     detect_environments, detect_workspace_sdks, discover_local_models, doctor, export_bundle,
     export_encrypted_vault, export_team_manifest, import_bundle, import_encrypted_vault,
     import_from_targets, import_team_manifest, install_skill_from_git, install_skill_from_npx,
-    lint_rules_and_skills,
-    list_secret_keys, list_snapshots, load_audit_log, load_environments, load_sdks,
-    probe_all_mcps, pull_ollama_model, remove_sandbox, remove_sdk, remove_secret,
-    rollback_snapshot, run_agent_prompt, run_ci_gate, run_eval_suite, run_sandbox_action,
-    run_workflow_by_id, scan_project, search_remote_registry, security_audit, serve_mcp_proxy,
-    serve_mcp_stdio, set_secret, sync_all, upsert_sandbox, upsert_sdk, AgentRunRequest, EnvKind,
+    lint_rules_and_skills, list_secret_keys, list_snapshots, load_agent_tasks, load_audit_log,
+    load_environments, load_managed_agents, load_sdks, probe_all_mcps, pull_ollama_model,
+    remove_sandbox, remove_sdk, remove_secret, rollback_snapshot, run_agent_prompt,
+    run_agent_task, run_ci_gate, run_eval_suite, run_sandbox_action, run_workflow_by_id,
+    scan_project, search_remote_registry, security_audit, serve_mcp_proxy, serve_mcp_stdio,
+    set_secret, sync_all, upsert_sandbox, upsert_sdk, create_agent_task, AgentRunRequest, EnvKind,
     McpServer, MemoryScope, PortableBundle, Profile, SandboxEnv, SdkEntry, SdkLanguage, Store,
     TargetId,
 };
@@ -242,6 +242,18 @@ enum Commands {
         #[arg(long)]
         passphrase: String,
     },
+    /// List managed autonomous agent personas (`architect`, `reviewer`, `debugger`, custom)
+    TeamAgents,
+    /// Create and run an autonomous task via a managed agent (or Smart Model Router)
+    Task {
+        title: String,
+        #[arg(long)]
+        prompt: String,
+        #[arg(long)]
+        agent: Option<String>,
+    },
+    /// List agentic task queue and execution results
+    Tasks,
 }
 
 #[derive(Subcommand)]
@@ -1457,6 +1469,31 @@ fn main() -> Result<()> {
                     println!("{} Imported {} secret(s) from {}", "✓".green(), n, file.display());
                 }
                 _ => anyhow::bail!("Unknown vault action '{action}'. Use 'export' or 'import'."),
+            }
+        }
+        Commands::TeamAgents => {
+            let store = resolve_store(cli.root, false)?;
+            for a in load_managed_agents(&store)? {
+                println!("  {} ({}) — {} [{}:{}]", a.name.bold(), a.id, a.role, a.provider, a.model);
+            }
+        }
+        Commands::Task { title, prompt, agent } => {
+            let store = resolve_store(cli.root, false)?;
+            let created = create_agent_task(&store, title, prompt, agent)?;
+            let done = run_agent_task(&store, &created.id)?;
+            println!(
+                "{} {} ({:?}, {}ms)\n{}",
+                if matches!(done.status, specbox_core::TaskStatus::Completed) { "✓".green() } else { "✗".red() },
+                done.title,
+                done.status,
+                done.duration_ms,
+                done.output.unwrap_or_default()
+            );
+        }
+        Commands::Tasks => {
+            let store = resolve_store(cli.root, false)?;
+            for t in load_agent_tasks(&store)? {
+                println!("  [{}] {:?} — {} ({}ms)", t.id, t.status, t.title, t.duration_ms);
             }
         }
     }
