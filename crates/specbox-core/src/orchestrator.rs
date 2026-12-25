@@ -298,3 +298,95 @@ pub fn run_agent_pipeline(
     }
     Ok(completed)
 }
+
+/// Runs every currently `Queued` task in `tasks.toml` in FIFO order (oldest first).
+pub fn run_all_queued_tasks(store: &Store) -> Result<Vec<AgentTask>> {
+    let mut queued_ids: Vec<String> = load_agent_tasks(store)?
+        .into_iter()
+        .filter(|t| t.status == TaskStatus::Queued)
+        .map(|t| t.id)
+        .collect();
+    queued_ids.reverse();
+    let mut results = Vec::new();
+    for id in queued_ids {
+        results.push(run_agent_task(store, &id)?);
+    }
+    Ok(results)
+}
+
+/// Iteratively runs an agent on `goal`, feeding each output back as context for the next step,
+/// until `stop_phrase` appears in the output or `max_iterations` is reached.
+pub fn run_continuous_goal_loop(
+    store: &Store,
+    agent_id: Option<String>,
+    goal: &str,
+    max_iterations: usize,
+    stop_phrase: &str,
+) -> Result<Vec<AgentTask>> {
+    let iters = max_iterations.clamp(1, 10);
+    let stop = if stop_phrase.trim().is_empty() {
+        "DONE"
+    } else {
+        stop_phrase.trim()
+    };
+    let mut prev_output = String::new();
+    let mut history = Vec::new();
+
+    for i in 1..=iters {
+        let prompt = if i == 1 {
+            format!(
+                "Goal:\n{goal}\n\nWork iteratively. When the goal is fully satisfied, include the exact word `{stop}` in your response."
+            )
+        } else {
+            format!(
+                "Goal:\n{goal}\n\nPrevious iteration ({}) output:\n{prev_output}\n\nReview and improve upon the previous iteration. Include `{stop}` when completely finished.",
+                i - 1
+            )
+        };
+        let created = create_agent_task(
+            store,
+            format!("Loop {i}/{iters}: {}", goal.chars().take(40).collect::<String>()),
+            prompt,
+            agent_id.clone(),
+        )?;
+        let done = run_agent_task(store, &created.id)?;
+        let out_text = done.output.clone().unwrap_or_default();
+        let failed = done.status == TaskStatus::Failed;
+        let finished = out_text.contains(stop);
+        prev_output = out_text;
+        history.push(done);
+        if failed || finished {
+            break;
+        }
+    }
+
+    Ok(history)
+}
+
+/// Retries a task up to `max_attempts`, feeding the failure message into the next attempt.
+pub fn run_task_with_retries(
+    store: &Store,
+    task_id: &str,
+    max_attempts: usize,
+) -> Result<AgentTask> {
+    let attempts = max_attempts.clamp(1, 5);
+    let mut last = run_agent_task(store, task_id)?;
+    for attempt in 2..=attempts {
+        if last.status == TaskStatus::Completed {
+            break;
+        }
+        let err_hint = last.output.clone().unwrap_or_default();
+        let mut tasks = load_agent_tasks(store)?;
+        if let Some(t) = tasks.iter_mut().find(|t| t.id == task_id) {
+            t.prompt = format!(
+                "{}\n\n[Retry {attempt}/{attempts} — previous error]\n{}",
+                t.prompt,
+                err_hint.chars().take(400).collect::<String>()
+            );
+            t.status = TaskStatus::Queued;
+            save_all_tasks(store, &tasks)?;
+        }
+        last = run_agent_task(store, task_id)?;
+    }
+    Ok(last)
+}

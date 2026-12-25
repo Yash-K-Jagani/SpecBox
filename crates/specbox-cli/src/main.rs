@@ -16,7 +16,8 @@ use specbox_core::{
     lint_rules_and_skills, list_secret_keys, list_snapshots, load_agent_tasks, load_audit_log,
     load_environments, load_managed_agents, load_sdks, probe_all_mcps, pull_ollama_model,
     remove_sandbox, remove_sdk, remove_secret, rollback_snapshot, run_agent_prompt,
-    run_agent_task, run_ci_gate, run_eval_suite, run_sandbox_action, run_workflow_by_id,
+    run_agent_task, run_all_queued_tasks, run_ci_gate, run_continuous_goal_loop, run_eval_suite,
+    run_sandbox_action, run_workflow_by_id,
     scan_project, search_remote_registry, security_audit, serve_mcp_proxy, serve_mcp_stdio,
     set_secret, sync_all, upsert_sandbox, upsert_sdk, create_agent_task, AgentRunRequest, EnvKind,
     McpServer, MemoryScope, PortableBundle, Profile, SandboxEnv, SdkEntry, SdkLanguage, Store,
@@ -254,6 +255,19 @@ enum Commands {
     },
     /// List agentic task queue and execution results
     Tasks,
+    /// Run all currently queued agentic tasks in FIFO order
+    RunQueue,
+    /// Run an iterative continuous goal loop until `stop` phrase or `max_iters`
+    Loop {
+        #[arg(long)]
+        goal: String,
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long, default_value_t = 3)]
+        max_iters: usize,
+        #[arg(long, default_value = "DONE")]
+        stop: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1494,6 +1508,21 @@ fn main() -> Result<()> {
             let store = resolve_store(cli.root, false)?;
             for t in load_agent_tasks(&store)? {
                 println!("  [{}] {:?} — {} ({}ms)", t.id, t.status, t.title, t.duration_ms);
+            }
+        }
+        Commands::RunQueue => {
+            let store = resolve_store(cli.root, false)?;
+            let done = run_all_queued_tasks(&store)?;
+            println!("{} Executed {} queued task(s).", "✓".green(), done.len());
+            for t in done {
+                println!("  [{:?}] {} ({}ms)", t.status, t.title, t.duration_ms);
+            }
+        }
+        Commands::Loop { goal, agent, max_iters, stop } => {
+            let store = resolve_store(cli.root, false)?;
+            let steps = run_continuous_goal_loop(&store, agent, &goal, max_iters, &stop)?;
+            for t in &steps {
+                println!("  [{}] {:?} ({}ms)\n{}", t.title, t.status, t.duration_ms, t.output.as_deref().unwrap_or(""));
             }
         }
     }

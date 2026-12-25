@@ -359,4 +359,20 @@ export const api = {
       initialPrompt,
       initial_prompt: initialPrompt,
     }),
+  runAllQueuedTasks: () => invoke<AgentTask[]>("run_all_queued_tasks"),
+  runContinuousGoalLoop: (
+    agentId: string | null,
+    goal: string,
+    maxIterations: number,
+    stopPhrase: string
+  ) =>
+    invoke<AgentTask[]>("run_continuous_goal_loop", {
+      agentId,
+      agent_id: agentId,
+      goal,
+      maxIterations,
+      max_iterations: maxIterations,
+      stopPhrase,
+      stop_phrase: stopPhrase,
+    }),
 };

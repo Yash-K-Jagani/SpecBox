@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Play, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Play, Plus, RefreshCw, Trash2, Pencil, Repeat } from "lucide-react";
 import { api } from "../api";
 import type { AgentTask, ManagedAgent } from "../types";
 
@@ -8,18 +8,21 @@ export function AgenticManagerView({
 }: {
   notify: (msg: string, src: string, level?: "ok" | "warn" | "error" | "info") => void;
 }) {
-  const [subTab, setSubTab] = useState<"tasks" | "team" | "pipeline">("tasks");
+  const [subTab, setSubTab] = useState<"tasks" | "team" | "pipeline" | "loop">("tasks");
   const [agents, setAgents] = useState<ManagedAgent[]>([]);
   const [tasks, setTasks] = useState<AgentTask[]>([]);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [runningId, setRunningId] = useState<string | null>(null);
+  const [runningQueue, setRunningQueue] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<"all" | "queued" | "completed" | "failed">("all");
 
   // Task creation
   const [taskTitle, setTaskTitle] = useState("");
   const [taskPrompt, setTaskPrompt] = useState("");
   const [taskAgentId, setTaskAgentId] = useState("");
 
-  // Agent persona creation
+  // Agent persona creation / editing
+  const [editingAgentId, setEditingAgentId] = useState<string | null>(null);
   const [agName, setAgName] = useState("");
   const [agRole, setAgRole] = useState("");
   const [agProvider, setAgProvider] = useState("ollama");
@@ -31,6 +34,13 @@ export function AgenticManagerView({
   const [pipeChain, setPipeChain] = useState<string[]>(["architect", "reviewer"]);
   const [pipePrompt, setPipePrompt] = useState("");
   const [pipeRunning, setPipeRunning] = useState(false);
+
+  // Continuous goal loop
+  const [loopAgentId, setLoopAgentId] = useState("");
+  const [loopGoal, setLoopGoal] = useState("");
+  const [loopMaxIters, setLoopMaxIters] = useState(3);
+  const [loopStopPhrase, setLoopStopPhrase] = useState("DONE");
+  const [loopRunning, setLoopRunning] = useState(false);
 
   const reload = useCallback(async () => {
     try {
@@ -46,7 +56,24 @@ export function AgenticManagerView({
     reload();
   }, [reload]);
 
-  const selectedTask = tasks.find((t) => t.id === selectedTaskId) ?? tasks[0] ?? null;
+  const filteredTasks =
+    statusFilter === "all" ? tasks : tasks.filter((t) => t.status === statusFilter);
+  const selectedTask =
+    filteredTasks.find((t) => t.id === selectedTaskId) ??
+    tasks.find((t) => t.id === selectedTaskId) ??
+    filteredTasks[0] ??
+    null;
+  const queuedCount = tasks.filter((t) => t.status === "queued").length;
+
+  const resetAgentForm = () => {
+    setEditingAgentId(null);
+    setAgName("");
+    setAgRole("");
+    setAgProvider("ollama");
+    setAgModel("llama3.2");
+    setAgSecret("");
+    setAgSysPrompt("");
+  };
 
   const statusColor = (status: AgentTask["status"]) => {
     if (status === "completed") return "text-emerald-300 bg-emerald-500/10 border-emerald-500/30";
@@ -65,6 +92,7 @@ export function AgenticManagerView({
               ["tasks", `Tasks (${tasks.length})`],
               ["team", `Agent Team (${agents.length})`],
               ["pipeline", "Multi-Agent Pipeline"],
+              ["loop", "Continuous Loop"],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -79,12 +107,34 @@ export function AgenticManagerView({
           ))}
         </div>
 
-        <button
-          onClick={reload}
-          className="px-2.5 py-1 rounded-md bg-[#131316] hover:bg-[#1c1c21] border border-[#222227] text-xs text-zinc-300 flex items-center gap-1.5 cursor-pointer"
-        >
-          <RefreshCw className="w-3.5 h-3.5" /> Refresh
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            disabled={runningQueue || queuedCount === 0}
+            onClick={async () => {
+              setRunningQueue(true);
+              try {
+                const results = await api.runAllQueuedTasks();
+                if (results.length > 0) setSelectedTaskId(results[results.length - 1].id);
+                notify(`Ran ${results.length} queued task(s)`, "agentic", "ok");
+                reload();
+              } catch (e) {
+                notify(String(e), "agentic", "error");
+              } finally {
+                setRunningQueue(false);
+              }
+            }}
+            className="px-2.5 py-1 rounded-md bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Play className="w-3.5 h-3.5" />
+            {runningQueue ? "Running Queue..." : `Run All Queued (${queuedCount})`}
+          </button>
+          <button
+            onClick={reload}
+            className="px-2.5 py-1 rounded-md bg-[#131316] hover:bg-[#1c1c21] border border-[#222227] text-xs text-zinc-300 flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> Refresh
+          </button>
+        </div>
       </div>
 
       {/* TASKS VIEW */}
@@ -140,13 +190,34 @@ export function AgenticManagerView({
               </div>
             </div>
 
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {(["all", "queued", "completed", "failed"] as const).map((st) => {
+                const count = st === "all" ? tasks.length : tasks.filter((t) => t.status === st).length;
+                return (
+                  <button
+                    key={st}
+                    onClick={() => setStatusFilter(st)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-mono border cursor-pointer transition-colors ${
+                      statusFilter === st
+                        ? "bg-[#222228] border-[#383844] text-zinc-100"
+                        : "bg-[#131316] border-[#222227] text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {st} ({count})
+                  </button>
+                );
+              })}
+            </div>
+
             <div className="flex-1 overflow-y-auto space-y-1.5 pr-0.5">
-              {tasks.length === 0 ? (
+              {filteredTasks.length === 0 ? (
                 <div className="p-6 rounded-xl t3-card text-center text-xs text-zinc-500">
-                  No tasks queued yet. Create your first autonomous task above.
+                  {tasks.length === 0
+                    ? "No tasks queued yet. Create your first autonomous task above."
+                    : `No ${statusFilter} tasks.`}
                 </div>
               ) : (
-                tasks.map((t) => (
+                filteredTasks.map((t) => (
                   <div
                     key={t.id}
                     onClick={() => setSelectedTaskId(t.id)}
@@ -245,7 +316,19 @@ export function AgenticManagerView({
       {subTab === "team" && (
         <div className="max-w-4xl space-y-4">
           <div className="p-4 rounded-xl t3-card space-y-3">
-            <div className="text-sm font-semibold text-zinc-100">Add Autonomous Agent Persona</div>
+            <div className="flex items-center justify-between">
+              <div className="text-sm font-semibold text-zinc-100">
+                {editingAgentId ? `Edit Agent Persona (${editingAgentId})` : "Add Autonomous Agent Persona"}
+              </div>
+              {editingAgentId && (
+                <button
+                  onClick={resetAgentForm}
+                  className="text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                >
+                  Cancel Edit
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               <input
                 value={agName}
@@ -292,7 +375,7 @@ export function AgenticManagerView({
             <button
               disabled={!agName.trim() || !agModel.trim()}
               onClick={async () => {
-                const id = agName.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "-");
+                const id = editingAgentId || agName.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "-");
                 await api.saveManagedAgent({
                   id,
                   name: agName.trim(),
@@ -305,16 +388,13 @@ export function AgenticManagerView({
                   max_turns: 4,
                   enabled: true,
                 });
-                setAgName("");
-                setAgRole("");
-                setAgSecret("");
-                setAgSysPrompt("");
+                resetAgentForm();
                 notify(`Saved agent '${id}'`, "agentic", "ok");
                 reload();
               }}
               className="px-3.5 py-1.5 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 text-xs font-semibold cursor-pointer"
             >
-              + Save Agent
+              {editingAgentId ? "Update Agent" : "+ Save Agent"}
             </button>
           </div>
 
@@ -322,17 +402,36 @@ export function AgenticManagerView({
             {agents.map((a) => (
               <div key={a.id} className="p-4 rounded-xl t3-card space-y-2 flex flex-col justify-between">
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold text-zinc-100">{a.name}</span>
-                    <button
-                      onClick={async () => {
-                        await api.deleteManagedAgent(a.id);
-                        reload();
-                      }}
-                      className="text-zinc-500 hover:text-rose-400 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-zinc-100 truncate">{a.name}</span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        onClick={() => {
+                          setEditingAgentId(a.id);
+                          setAgName(a.name);
+                          setAgRole(a.role);
+                          setAgProvider(a.provider);
+                          setAgModel(a.model);
+                          setAgSecret(a.api_key_secret || "");
+                          setAgSysPrompt(a.system_prompt);
+                        }}
+                        className="text-zinc-500 hover:text-zinc-200 cursor-pointer"
+                        title="Edit agent"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={async () => {
+                          await api.deleteManagedAgent(a.id);
+                          if (editingAgentId === a.id) resetAgentForm();
+                          reload();
+                        }}
+                        className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+                        title="Delete agent"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                   <div className="text-[11px] text-sky-300">{a.role}</div>
                   <div className="text-[11px] font-mono text-zinc-500">
@@ -410,6 +509,95 @@ export function AgenticManagerView({
             className="px-4 py-1.5 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 text-xs font-semibold cursor-pointer"
           >
             {pipeRunning ? "Running Pipeline..." : "Run Multi-Agent Pipeline"}
+          </button>
+        </div>
+      )}
+
+      {/* CONTINUOUS GOAL LOOP VIEW */}
+      {subTab === "loop" && (
+        <div className="max-w-3xl p-5 rounded-xl t3-card space-y-4">
+          <div className="flex items-start gap-2.5">
+            <Repeat className="w-4 h-4 text-emerald-400 mt-0.5 shrink-0" />
+            <div>
+              <div className="text-sm font-semibold text-zinc-100">Continuous Goal Loop</div>
+              <div className="text-xs text-zinc-400">
+                Iteratively runs an agent against a goal, feeding each iteration&apos;s output into the next until the stop phrase appears or max iterations is reached.
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="md:col-span-1 space-y-1">
+              <label className="text-[11px] font-mono text-zinc-400">Agent</label>
+              <select
+                value={loopAgentId}
+                onChange={(e) => setLoopAgentId(e.target.value)}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs"
+              >
+                <option value="">Smart Model Router</option>
+                {agents.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.name} — {a.role}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-[11px] font-mono text-zinc-400">Max Iterations</label>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={loopMaxIters}
+                onChange={(e) => setLoopMaxIters(Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
+                className="w-full px-3 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs font-mono"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[11px] font-mono text-zinc-400">Stop Phrase</label>
+              <input
+                value={loopStopPhrase}
+                onChange={(e) => setLoopStopPhrase(e.target.value)}
+                placeholder="DONE"
+                className="w-full px-3 py-1.5 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs font-mono"
+              />
+            </div>
+          </div>
+
+          <textarea
+            value={loopGoal}
+            onChange={(e) => setLoopGoal(e.target.value)}
+            rows={4}
+            placeholder="Describe the objective to iterate on until complete..."
+            className="w-full px-3 py-2 rounded-lg bg-[#0b0b0d] border border-[#25252b] text-xs"
+          />
+
+          <button
+            disabled={loopRunning || !loopGoal.trim()}
+            onClick={async () => {
+              setLoopRunning(true);
+              try {
+                const res = await api.runContinuousGoalLoop(
+                  loopAgentId || null,
+                  loopGoal.trim(),
+                  loopMaxIters,
+                  loopStopPhrase.trim() || "DONE"
+                );
+                setLoopGoal("");
+                setSubTab("tasks");
+                if (res.length > 0) setSelectedTaskId(res[res.length - 1].id);
+                notify(`Goal loop completed (${res.length} iteration(s))`, "agentic", "ok");
+                reload();
+              } catch (e) {
+                notify(String(e), "agentic", "error");
+              } finally {
+                setLoopRunning(false);
+              }
+            }}
+            className="px-4 py-1.5 rounded-lg bg-zinc-100 hover:bg-white disabled:opacity-40 text-zinc-950 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Repeat className="w-3.5 h-3.5" />
+            {loopRunning ? "Running Goal Loop..." : "Start Goal Loop"}
           </button>
         </div>
       )}

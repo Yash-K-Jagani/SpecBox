@@ -21,7 +21,8 @@ use specbox_core::{
     load_evals, load_guardrails, load_hooks, load_managed_agents, load_prompts, load_schedules, load_sdks, load_tools_cache,
     load_workflows, preview_sync_diffs, probe_mcp, pull_ollama_model, remove_agent_task, remove_eval, remove_hook,
     remove_managed_agent, remove_prompt, remove_sandbox, remove_schedule, remove_sdk, remove_secret, remove_workflow, rollback_snapshot,
-    run_agent_arena, run_agent_pipeline, run_agent_prompt, run_agent_task, run_ci_gate, run_eval_suite, run_sandbox_action,
+    run_agent_arena, run_agent_pipeline, run_agent_prompt, run_agent_task, run_all_queued_tasks,
+    run_ci_gate, run_continuous_goal_loop, run_eval_suite, run_sandbox_action,
     run_schedule_now, run_workflow_by_id, save_eval, save_guardrails, save_hook, save_managed_agent, save_prompt, save_schedule,
     save_tools_cache_entry, save_workflow, scan_project, search_remote_registry, security_audit,
     set_secret, sync_all, upsert_sandbox, upsert_sdk, AgentRunRequest, AgentRunResult, AgentTask, ArenaResult,
@@ -193,6 +194,8 @@ pub async fn run_server(root: Option<PathBuf>, port: u16) -> anyhow::Result<()> 
         .route("/api/delete_agent_task", post(api_delete_agent_task))
         .route("/api/run_agent_task", post(api_run_agent_task))
         .route("/api/run_agent_pipeline", post(api_run_agent_pipeline))
+        .route("/api/run_all_queued_tasks", post(api_run_all_queued_tasks))
+        .route("/api/run_continuous_goal_loop", post(api_run_continuous_goal_loop))
         .route("/", get(serve_index))
         .route("/{*path}", get(serve_static))
         .with_state(state);
@@ -1130,4 +1133,20 @@ async fn api_run_agent_task(State(s): State<Arc<AppState>>, Json(r): Json<IdReq>
 struct PipelineReq { agent_ids: Vec<String>, initial_prompt: String }
 async fn api_run_agent_pipeline(State(s): State<Arc<AppState>>, Json(r): Json<PipelineReq>) -> Result<Json<Vec<AgentTask>>, (StatusCode, String)> {
     Ok(Json(run_agent_pipeline(&s.open_store()?, &r.agent_ids, &r.initial_prompt).map_err(err500)?))
+}
+
+async fn api_run_all_queued_tasks(State(s): State<Arc<AppState>>) -> Result<Json<Vec<AgentTask>>, (StatusCode, String)> {
+    Ok(Json(run_all_queued_tasks(&s.open_store()?).map_err(err500)?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoalLoopReq {
+    agent_id: Option<String>,
+    goal: String,
+    max_iterations: usize,
+    stop_phrase: String,
+}
+async fn api_run_continuous_goal_loop(State(s): State<Arc<AppState>>, Json(r): Json<GoalLoopReq>) -> Result<Json<Vec<AgentTask>>, (StatusCode, String)> {
+    Ok(Json(run_continuous_goal_loop(&s.open_store()?, r.agent_id, &r.goal, r.max_iterations, &r.stop_phrase).map_err(err500)?))
 }

@@ -840,3 +840,18 @@ fn test_agentic_manager_agents_and_tasks() {
     remove_agent_task(&store, &t.id).unwrap();
     assert!(load_agent_tasks(&store).unwrap().is_empty());
 }
+
+#[test]
+fn test_continuous_loop_and_queue_helpers() {
+    use specbox_core::{run_all_queued_tasks, run_task_with_retries};
+
+    let tmp = TempDir::new().unwrap();
+    let store = Store::init(tmp.path().join("s")).unwrap();
+
+    // Empty queue returns empty vec cleanly
+    let ran = run_all_queued_tasks(&store).unwrap();
+    assert!(ran.is_empty());
+
+    // Missing task ID returns Err
+    assert!(run_task_with_retries(&store, "does-not-exist", 2).is_err());
+}
