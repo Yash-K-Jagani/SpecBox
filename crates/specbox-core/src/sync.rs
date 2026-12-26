@@ -131,8 +131,14 @@ pub fn sync_all(
         }
     }
 
-    // Pre-compute diffs once so we avoid double reads/parses and only snapshot if needed.
-    let mut any_file_change = false;
+    // Hoist secret resolution ONCE across all targets instead of repeating per target.
+    let resolved_mcps: BTreeMap<String, McpServer> = bundle
+        .mcps
+        .iter()
+        .map(|(k, v)| (k.clone(), resolve_mcp_secrets(v)))
+        .collect();
+
+    // Pre-compute diffs in parallel so we avoid sequential disk reads across 10+ targets.
     struct PreparedTarget {
         maybe_builtin: Option<TargetId>,
         spec: TargetSpec,
@@ -144,77 +150,92 @@ pub fn sync_all(
         instr_after: String,
         instr_changed: bool,
     }
-    let mut prepared: Vec<PreparedTarget> = Vec::with_capacity(specs.len());
+    let prepared_results: Vec<Result<PreparedTarget>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = specs
+            .into_iter()
+            .map(|(maybe_builtin, spec)| {
+                let resolved_mcps = &resolved_mcps;
+                let state = &state;
+                let bundle = &bundle;
+                let cfg = &cfg;
+                scope.spawn(move || -> Result<PreparedTarget> {
+                    let desired_mcps: BTreeMap<String, McpServer> = resolved_mcps
+                        .iter()
+                        .filter(|(_, srv)| match (&srv.targets, maybe_builtin) {
+                            (Some(list), Some(tid)) => list.contains(&tid),
+                            (Some(_), None) => false,
+                            (None, _) => true,
+                        })
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect();
 
-    for (maybe_builtin, spec) in specs {
-        let desired_mcps: BTreeMap<String, McpServer> = bundle
-            .mcps
-            .iter()
-            .filter(|(_, srv)| match (&srv.targets, maybe_builtin) {
-                (Some(list), Some(tid)) => list.contains(&tid),
-                (Some(_), None) => false,
-                (None, _) => true,
+                    let prev_mcps = maybe_builtin
+                        .and_then(|tid| state.managed_mcps.get(&tid).cloned())
+                        .unwrap_or_default();
+
+                    let (_, mcp_after, mcp_changed) =
+                        preview_target_mcps(&spec, &desired_mcps, &prev_mcps)?;
+
+                    let target_skills: Vec<_> = bundle
+                        .skills
+                        .iter()
+                        .filter(|s| match (cfg.skill_targets.get(&s.name), maybe_builtin) {
+                            (Some(list), Some(tid)) => list.contains(&tid),
+                            (Some(_), None) => false,
+                            (None, _) => true,
+                        })
+                        .cloned()
+                        .collect();
+
+                    let prev_skills = maybe_builtin
+                        .and_then(|tid| state.managed_skills.get(&tid).cloned())
+                        .unwrap_or_default();
+
+                    let target_rules: Vec<_> = bundle
+                        .rules
+                        .iter()
+                        .filter(|r| match (cfg.rule_targets.get(&r.name), maybe_builtin) {
+                            (Some(list), Some(tid)) => list.contains(&tid),
+                            (Some(_), None) => false,
+                            (None, _) => true,
+                        })
+                        .cloned()
+                        .collect();
+                    let target_block =
+                        render_instructions_block_parts(&target_rules, &bundle.memories);
+
+                    let (instr_after, instr_changed) = if let Some(ip) = &spec.instructions_file {
+                        let (_, after, changed) =
+                            preview_managed_markdown_block(ip, &target_block)?;
+                        (after, changed)
+                    } else {
+                        (String::new(), false)
+                    };
+
+                    Ok(PreparedTarget {
+                        maybe_builtin,
+                        spec,
+                        mcp_keys: desired_mcps.keys().cloned().collect(),
+                        mcp_after,
+                        mcp_changed,
+                        skills: target_skills,
+                        prev_skills,
+                        instr_after,
+                        instr_changed,
+                    })
+                })
             })
-            .map(|(k, v)| (k.clone(), resolve_mcp_secrets(v)))
             .collect();
-
-        let prev_mcps = maybe_builtin
-            .and_then(|tid| state.managed_mcps.get(&tid).cloned())
-            .unwrap_or_default();
-
-        let (_, mcp_after, mcp_changed) = preview_target_mcps(&spec, &desired_mcps, &prev_mcps)?;
-        if mcp_changed {
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let mut prepared = Vec::with_capacity(prepared_results.len());
+    let mut any_file_change = false;
+    for res in prepared_results {
+        let p = res?;
+        if p.mcp_changed || p.instr_changed {
             any_file_change = true;
         }
-
-        let target_skills: Vec<_> = bundle
-            .skills
-            .iter()
-            .filter(|s| match (cfg.skill_targets.get(&s.name), maybe_builtin) {
-                (Some(list), Some(tid)) => list.contains(&tid),
-                (Some(_), None) => false,
-                (None, _) => true,
-            })
-            .cloned()
-            .collect();
-
-        let prev_skills = maybe_builtin
-            .and_then(|tid| state.managed_skills.get(&tid).cloned())
-            .unwrap_or_default();
-
-        let target_rules: Vec<_> = bundle
-            .rules
-            .iter()
-            .filter(|r| match (cfg.rule_targets.get(&r.name), maybe_builtin) {
-                (Some(list), Some(tid)) => list.contains(&tid),
-                (Some(_), None) => false,
-                (None, _) => true,
-            })
-            .cloned()
-            .collect();
-        let target_block = render_instructions_block_parts(&target_rules, &bundle.memories);
-
-        let (instr_after, instr_changed) = if let Some(ip) = &spec.instructions_file {
-            let (_, after, changed) = preview_managed_markdown_block(ip, &target_block)?;
-            if changed {
-                any_file_change = true;
-            }
-            (after, changed)
-        } else {
-            (String::new(), false)
-        };
-
-        prepared.push(PreparedTarget {
-            maybe_builtin,
-            spec,
-            mcp_keys: desired_mcps.keys().cloned().collect(),
-            mcp_after,
-            mcp_changed,
-            skills: target_skills,
-            prev_skills,
-            instr_after,
-            instr_changed,
-        });
+        prepared.push(p);
     }
 
     let snapshot_id = if !dry_run && any_file_change {
@@ -529,56 +550,80 @@ pub fn preview_sync_diffs(
     let bundle = store.resolve_bundle(project_dir)?;
     let mut diffs = Vec::new();
 
-    for &target_id in &cfg.targets {
-        let spec = TargetSpec::resolve(target_id, home_dir, &cfg)?;
-        let desired_mcps: BTreeMap<String, McpServer> = bundle
-            .mcps
+    let resolved_mcps: BTreeMap<String, McpServer> = bundle
+        .mcps
+        .iter()
+        .map(|(k, v)| (k.clone(), resolve_mcp_secrets(v)))
+        .collect();
+
+    let builtin_results: Vec<Result<Vec<FileDiff>>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = cfg
+            .targets
             .iter()
-            .filter(|(_, srv)| {
-                srv.targets
-                    .as_ref()
-                    .is_none_or(|list| list.contains(&target_id))
-            })
-            .map(|(k, v)| (k.clone(), resolve_mcp_secrets(v)))
-            .collect();
+            .map(|&target_id| {
+                let cfg = &cfg;
+                let state = &state;
+                let bundle = &bundle;
+                let resolved_mcps = &resolved_mcps;
+                scope.spawn(move || -> Result<Vec<FileDiff>> {
+                    let spec = TargetSpec::resolve(target_id, home_dir, cfg)?;
+                    let desired_mcps: BTreeMap<String, McpServer> = resolved_mcps
+                        .iter()
+                        .filter(|(_, srv)| {
+                            srv.targets
+                                .as_ref()
+                                .is_none_or(|list| list.contains(&target_id))
+                        })
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect();
 
-        let prev_mcps = state
-            .managed_mcps
-            .get(&target_id)
-            .cloned()
-            .unwrap_or_default();
-        let (before, after, changed) = preview_target_mcps(&spec, &desired_mcps, &prev_mcps)?;
-        diffs.push(FileDiff {
-            target: target_id.display_name().to_string(),
-            kind: "MCP Config".to_string(),
-            path: spec.mcp_config_path.display().to_string(),
-            before,
-            after,
-            changed,
-        });
+                    let prev_mcps = state
+                        .managed_mcps
+                        .get(&target_id)
+                        .cloned()
+                        .unwrap_or_default();
+                    let (before, after, changed) =
+                        preview_target_mcps(&spec, &desired_mcps, &prev_mcps)?;
+                    let mut local = vec![FileDiff {
+                        target: target_id.display_name().to_string(),
+                        kind: "MCP Config".to_string(),
+                        path: spec.mcp_config_path.display().to_string(),
+                        before,
+                        after,
+                        changed,
+                    }];
 
-        if let Some(instr_path) = &spec.instructions_file {
-            let target_rules: Vec<_> = bundle
-                .rules
-                .iter()
-                .filter(|r| match cfg.rule_targets.get(&r.name) {
-                    Some(list) => list.contains(&target_id),
-                    None => true,
+                    if let Some(instr_path) = &spec.instructions_file {
+                        let target_rules: Vec<_> = bundle
+                            .rules
+                            .iter()
+                            .filter(|r| match cfg.rule_targets.get(&r.name) {
+                                Some(list) => list.contains(&target_id),
+                                None => true,
+                            })
+                            .cloned()
+                            .collect();
+                        let target_block =
+                            render_instructions_block_parts(&target_rules, &bundle.memories);
+                        let (before, after, changed) =
+                            preview_managed_markdown_block(instr_path, &target_block)?;
+                        local.push(FileDiff {
+                            target: spec.display_name.clone(),
+                            kind: "Rules & Memory".to_string(),
+                            path: instr_path.display().to_string(),
+                            before,
+                            after,
+                            changed,
+                        });
+                    }
+                    Ok(local)
                 })
-                .cloned()
-                .collect();
-            let target_block = render_instructions_block_parts(&target_rules, &bundle.memories);
-            let (before, after, changed) =
-                preview_managed_markdown_block(instr_path, &target_block)?;
-            diffs.push(FileDiff {
-                target: spec.display_name.clone(),
-                kind: "Rules & Memory".to_string(),
-                path: instr_path.display().to_string(),
-                before,
-                after,
-                changed,
-            });
-        }
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    for res in builtin_results {
+        diffs.extend(res?);
     }
 
     for custom in &cfg.custom_targets {
@@ -586,11 +631,10 @@ pub fn preview_sync_diffs(
             continue;
         }
         let spec = TargetSpec::from_custom(custom);
-        let desired_mcps: BTreeMap<String, McpServer> = bundle
-            .mcps
+        let desired_mcps: BTreeMap<String, McpServer> = resolved_mcps
             .iter()
             .filter(|(_, srv)| srv.targets.is_none())
-            .map(|(k, v)| (k.clone(), resolve_mcp_secrets(v)))
+            .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         let (before, after, changed) = preview_target_mcps(&spec, &desired_mcps, &[])?;
         diffs.push(FileDiff {

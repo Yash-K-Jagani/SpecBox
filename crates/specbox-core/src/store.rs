@@ -43,11 +43,21 @@ fn rules_cache() -> &'static Mutex<RulesCacheMap> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+type SkillsCacheMap = HashMap<PathBuf, (Instant, Vec<SkillEntry>)>;
+
+fn skills_cache() -> &'static Mutex<SkillsCacheMap> {
+    static CACHE: OnceLock<Mutex<SkillsCacheMap>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 fn invalidate_derived(root: &Path) {
     if let Ok(mut g) = bundle_cache().lock() {
         g.remove(root);
     }
     if let Ok(mut g) = rules_cache().lock() {
+        g.remove(root);
+    }
+    if let Ok(mut g) = skills_cache().lock() {
         g.remove(root);
     }
 }
@@ -402,6 +412,13 @@ impl Store {
     // --- Skills ---
 
     pub fn list_skills(&self) -> Result<Vec<SkillEntry>> {
+        if let Ok(guard) = skills_cache().lock() {
+            if let Some((at, val)) = guard.get(&self.root) {
+                if at.elapsed() < CACHE_TTL {
+                    return Ok(val.clone());
+                }
+            }
+        }
         let dir = self.skills_dir();
         if !dir.exists() {
             return Ok(Vec::new());
@@ -429,6 +446,9 @@ impl Store {
             });
         }
         skills.sort_by(|a, b| a.name.cmp(&b.name));
+        if let Ok(mut guard) = skills_cache().lock() {
+            guard.insert(self.root.clone(), (Instant::now(), skills.clone()));
+        }
         Ok(skills)
     }
 
