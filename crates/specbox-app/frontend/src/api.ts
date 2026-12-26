@@ -380,4 +380,8 @@ export const api = {
   retryFailedTasks: () => invoke<AgentTask[]>("retry_failed_tasks"),
   resetStuckRunningTasks: () => invoke<number>("reset_stuck_running_tasks"),
   exportTasksMarkdown: () => invoke<string>("export_tasks_markdown"),
+  requestCancelRuns: () => invoke<void>("request_cancel_runs"),
+  computeCostLedger: () => invoke<import("./types").LedgerSummary>("compute_cost_ledger"),
+  pinAllSkills: () => invoke<number>("pin_all_skills"),
+  verifySkillIntegrity: () => invoke<import("./types").SkillIntegrityReport>("verify_skill_integrity"),
 };

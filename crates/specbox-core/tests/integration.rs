@@ -830,6 +830,8 @@ fn test_agentic_manager_agents_and_tasks() {
         system_prompt: "Audit everything.".into(),
         max_turns: 3,
         enabled: true,
+        allowed_mcps: vec!["github".into()],
+        max_budget_tokens: Some(4000),
     }).unwrap();
     assert_eq!(load_managed_agents(&store).unwrap().len(), 4);
 
@@ -892,6 +894,8 @@ fn test_continuous_loop_and_queue_helpers() {
         system_prompt: "Updated prompt.".into(),
         max_turns: 6,
         enabled: true,
+        allowed_mcps: Vec::new(),
+        max_budget_tokens: None,
     }).unwrap();
     let after = load_managed_agents(&store).unwrap();
     assert_eq!(after.len(), before);
@@ -911,4 +915,58 @@ fn test_continuous_loop_and_queue_helpers() {
     let pruned = specbox_core::prune_old_tasks(&store, 5).unwrap();
     assert_eq!(pruned, 15);
     assert_eq!(load_agent_tasks(&store).unwrap().len(), 5);
+}
+
+#[test]
+fn test_cancel_dag_ledger_and_skill_integrity() {
+    use specbox_core::{
+        clear_cancel_runs, compute_cost_ledger, create_agent_task, create_agent_task_with_deps,
+        is_cancel_requested, load_agent_tasks, pin_all_skills, request_cancel_runs,
+        task_dependencies_ready, verify_skill_integrity,
+    };
+
+    // Cancel flag lifecycle
+    clear_cancel_runs();
+    assert!(!is_cancel_requested());
+    request_cancel_runs();
+    assert!(is_cancel_requested());
+    clear_cancel_runs();
+    assert!(!is_cancel_requested());
+
+    let tmp = TempDir::new().unwrap();
+    let store = Store::init(tmp.path().join("s")).unwrap();
+
+    // Task DAG readiness
+    let a = create_agent_task(&store, "Step A".into(), "First step".into(), Some("architect".into())).unwrap();
+    let b = create_agent_task_with_deps(
+        &store,
+        "Step B".into(),
+        "Depends on A".into(),
+        Some("reviewer".into()),
+        vec![a.id.clone()],
+    ).unwrap();
+    let all = load_agent_tasks(&store).unwrap();
+    assert!(task_dependencies_ready(&a, &all));
+    assert!(!task_dependencies_ready(&b, &all));
+
+    // Cost & token ledger
+    let led = compute_cost_ledger(&store).unwrap();
+    assert_eq!(led.total_tasks, 2);
+    assert!(led.total_input_tokens > 0);
+    assert_eq!(led.by_agent.len(), 2);
+
+    // Skill SHA-256 integrity: pin -> ok -> modify -> modified -> remove -> missing
+    store.create_skill_template("audit-skill", Some("Integrity test")).unwrap();
+    assert_eq!(pin_all_skills(&store).unwrap(), 1);
+    let rep_ok = verify_skill_integrity(&store).unwrap();
+    assert_eq!(rep_ok.ok_count, 1);
+    assert_eq!(rep_ok.modified_count, 0);
+
+    store.write_skill_content("audit-skill", "# Tampered\nmodified content").unwrap();
+    let rep_mod = verify_skill_integrity(&store).unwrap();
+    assert_eq!(rep_mod.modified_count, 1);
+
+    store.remove_skill("audit-skill").unwrap();
+    let rep_miss = verify_skill_integrity(&store).unwrap();
+    assert_eq!(rep_miss.missing_count, 1);
 }

@@ -268,6 +268,17 @@ enum Commands {
         #[arg(long, default_value = "DONE")]
         stop: String,
     },
+    /// Show cumulative estimated token usage and USD spend per agent/model
+    Ledger,
+    /// Pin SHA-256 integrity hashes for all installed skills (`skills_lock.toml`)
+    SkillsPin,
+    /// Verify installed skills against pinned SHA-256 hashes in `skills_lock.toml`
+    SkillsVerify,
+    /// Run headless SpecBox daemon (HTTP API + webhook triggers + background scheduler)
+    Daemon {
+        #[arg(long, default_value_t = 4545)]
+        port: u16,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1524,6 +1535,52 @@ fn main() -> Result<()> {
             for t in &steps {
                 println!("  [{}] {:?} ({}ms)\n{}", t.title, t.status, t.duration_ms, t.output.as_deref().unwrap_or(""));
             }
+        }
+        Commands::Ledger => {
+            let store = resolve_store(cli.root, false)?;
+            let led = specbox_core::compute_cost_ledger(&store)?;
+            println!(
+                "Ledger: {} task(s), {} tool call(s) | in={} out={} tokens | est. ${:.4}",
+                led.total_tasks,
+                led.total_tool_calls,
+                led.total_input_tokens,
+                led.total_output_tokens,
+                led.total_est_cost_usd
+            );
+            for r in led.by_agent {
+                println!(
+                    "  {} [{}:{}] — {} task(s), in={} out={}, ${:.4}",
+                    r.key, r.provider, r.model, r.tasks, r.est_input_tokens, r.est_output_tokens, r.est_cost_usd
+                );
+            }
+        }
+        Commands::SkillsPin => {
+            let store = resolve_store(cli.root, false)?;
+            let n = specbox_core::pin_all_skills(&store)?;
+            println!("{} Pinned SHA-256 integrity hashes for {n} skill(s).", "✓".green());
+        }
+        Commands::SkillsVerify => {
+            let store = resolve_store(cli.root, false)?;
+            let rep = specbox_core::verify_skill_integrity(&store)?;
+            println!(
+                "Skills integrity: {} ok, {} modified, {} unpinned, {} missing",
+                rep.ok_count, rep.modified_count, rep.unpinned_count, rep.missing_count
+            );
+            for it in rep.items {
+                println!("  [{}] {}", it.status, it.name);
+            }
+        }
+        Commands::Daemon { port } => {
+            let root = cli.root.clone();
+            let home = home_dir()?;
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                if let Ok(store) = resolve_store(root.clone(), false) {
+                    let _ = specbox_core::run_due_schedules(&store, &home);
+                }
+            });
+            let rt = tokio::runtime::Runtime::new()?;
+            rt.block_on(server::run_server(cli.root, port))?;
         }
     }
 

@@ -1171,6 +1171,27 @@ fn export_tasks_markdown() -> Result<String, String> {
     specbox_core::export_tasks_markdown(&open_store()?).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn request_cancel_runs() -> Result<(), String> {
+    specbox_core::request_cancel_runs();
+    Ok(())
+}
+
+#[tauri::command]
+fn compute_cost_ledger() -> Result<specbox_core::LedgerSummary, String> {
+    specbox_core::compute_cost_ledger(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn pin_all_skills() -> Result<usize, String> {
+    specbox_core::pin_all_skills(&open_store()?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn verify_skill_integrity() -> Result<specbox_core::SkillIntegrityReport, String> {
+    specbox_core::verify_skill_integrity(&open_store()?).map_err(|e| e.to_string())
+}
+
 fn main() {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
@@ -1356,6 +1377,10 @@ fn main() {
             retry_failed_tasks,
             reset_stuck_running_tasks,
             export_tasks_markdown,
+            request_cancel_runs,
+            compute_cost_ledger,
+            pin_all_skills,
+            verify_skill_integrity,
         ])
         .run(tauri::generate_context!())
         .expect("error while running SpecBox desktop app");

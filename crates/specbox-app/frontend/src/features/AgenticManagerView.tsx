@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Play, Plus, RefreshCw, Trash2, Pencil, Repeat, RotateCcw, Eraser, Copy, Download, Search } from "lucide-react";
+import { Play, Plus, RefreshCw, Trash2, Pencil, Repeat, RotateCcw, Eraser, Copy, Download, Search, Square } from "lucide-react";
 import { api } from "../api";
 import type { AgentTask, ManagedAgent } from "../types";
 
@@ -127,6 +127,21 @@ export function AgenticManagerView({
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          {(runningQueue || retryingFailed || pipeRunning || loopRunning) && (
+            <button
+              onClick={async () => {
+                try {
+                  await api.requestCancelRuns();
+                  notify("Cancellation requested — current step will finish then stop", "agentic", "warn");
+                } catch (e) {
+                  notify(String(e), "agentic", "error");
+                }
+              }}
+              className="px-2.5 py-1 rounded-md bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-xs text-rose-200 flex items-center gap-1.5 cursor-pointer"
+            >
+              <Square className="w-3 h-3 fill-current" /> Cancel
+            </button>
+          )}
           <button
             disabled={runningQueue || queuedCount === 0}
             onClick={async () => {

@@ -2,9 +2,22 @@ use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 static TASK_SEQ: AtomicU64 = AtomicU64::new(0);
+static CANCEL_RUNS: AtomicBool = AtomicBool::new(false);
+
+pub fn request_cancel_runs() {
+    CANCEL_RUNS.store(true, Ordering::SeqCst);
+}
+
+pub fn clear_cancel_runs() {
+    CANCEL_RUNS.store(false, Ordering::SeqCst);
+}
+
+pub fn is_cancel_requested() -> bool {
+    CANCEL_RUNS.load(Ordering::SeqCst)
+}
 
 fn next_task_id() -> String {
     let seq = TASK_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -40,6 +53,12 @@ pub struct ManagedAgent {
     pub max_turns: usize,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Optional least-privilege MCP allowlist (empty = inherit active profile).
+    #[serde(default)]
+    pub allowed_mcps: Vec<String>,
+    /// Optional per-agent token budget cap.
+    #[serde(default)]
+    pub max_budget_tokens: Option<usize>,
 }
 
 fn default_turns() -> usize {
@@ -80,6 +99,8 @@ pub struct AgentTask {
     pub attempts: u32,
     #[serde(default)]
     pub stop_reason: Option<String>,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
     pub created_at: String,
     pub completed_at: Option<String>,
 }
@@ -111,6 +132,8 @@ fn default_managed_agents() -> Vec<ManagedAgent> {
             system_prompt: "You are a principal software architect. Produce clear, minimal, step-by-step plans with concrete tradeoffs.".into(),
             max_turns: 4,
             enabled: true,
+            allowed_mcps: Vec::new(),
+            max_budget_tokens: None,
         },
         ManagedAgent {
             id: "reviewer".into(),
@@ -123,6 +146,8 @@ fn default_managed_agents() -> Vec<ManagedAgent> {
             system_prompt: "You are a thorough code and security reviewer. Flag bugs, security risks, edge cases, and unnecessary complexity.".into(),
             max_turns: 4,
             enabled: true,
+            allowed_mcps: Vec::new(),
+            max_budget_tokens: None,
         },
         ManagedAgent {
             id: "debugger".into(),
@@ -135,6 +160,8 @@ fn default_managed_agents() -> Vec<ManagedAgent> {
             system_prompt: "You diagnose bugs systematically: isolate root cause, verify assumptions, and propose the smallest reliable fix.".into(),
             max_turns: 5,
             enabled: true,
+            allowed_mcps: Vec::new(),
+            max_budget_tokens: None,
         },
     ]
 }
@@ -207,6 +234,16 @@ pub fn create_agent_task(
     prompt: String,
     agent_id: Option<String>,
 ) -> Result<AgentTask> {
+    create_agent_task_with_deps(store, title, prompt, agent_id, Vec::new())
+}
+
+pub fn create_agent_task_with_deps(
+    store: &Store,
+    title: String,
+    prompt: String,
+    agent_id: Option<String>,
+    depends_on: Vec<String>,
+) -> Result<AgentTask> {
     let mut tasks = load_agent_tasks(store)?;
     let task = AgentTask {
         id: next_task_id(),
@@ -219,12 +256,22 @@ pub fn create_agent_task(
         duration_ms: 0,
         attempts: 0,
         stop_reason: None,
+        depends_on,
         created_at: Utc::now().to_rfc3339(),
         completed_at: None,
     };
     tasks.insert(0, task.clone());
     save_all_tasks(store, &tasks)?;
     Ok(task)
+}
+
+/// Returns `true` when every task ID in `task.depends_on` exists and is `Completed`.
+pub fn task_dependencies_ready(task: &AgentTask, all_tasks: &[AgentTask]) -> bool {
+    task.depends_on.iter().all(|dep_id| {
+        all_tasks
+            .iter()
+            .any(|t| t.id == *dep_id && t.status == TaskStatus::Completed)
+    })
 }
 
 pub fn remove_agent_task(store: &Store, id: &str) -> Result<()> {
@@ -255,9 +302,19 @@ pub fn run_agent_task(store: &Store, task_id: &str) -> Result<AgentTask> {
     let res = if let Some(aid) = agent_id {
         let agents = load_managed_agents(store)?;
         if let Some(agent) = agents.into_iter().find(|a| a.id == aid) {
+            let mut scope_note = String::new();
+            if !agent.allowed_mcps.is_empty() {
+                scope_note.push_str(&format!(
+                    "\n[Scope: Allowed MCPs only: {}]",
+                    agent.allowed_mcps.join(", ")
+                ));
+            }
+            if let Some(cap) = agent.max_budget_tokens {
+                scope_note.push_str(&format!("\n[Budget: Target under ~{cap} tokens]"));
+            }
             let full_prompt = format!(
-                "[Role: {} — {}]\n{}\n\nTask:\n{}",
-                agent.name, agent.role, agent.system_prompt, prompt
+                "[Role: {} — {}]\n{}{}\n\nTask:\n{}",
+                agent.name, agent.role, agent.system_prompt, scope_note, prompt
             );
             run_agent_prompt(
                 store,
@@ -299,9 +356,13 @@ pub fn run_agent_pipeline(
     agent_ids: &[String],
     initial_prompt: &str,
 ) -> Result<Vec<AgentTask>> {
+    clear_cancel_runs();
     let mut prev = initial_prompt.to_string();
     let mut completed = Vec::new();
     for (i, aid) in agent_ids.iter().enumerate() {
+        if is_cancel_requested() {
+            break;
+        }
         let prompt = if i == 0 {
             prev.clone()
         } else {
@@ -324,17 +385,27 @@ pub fn run_agent_pipeline(
     Ok(completed)
 }
 
-/// Runs every currently `Queued` task in `tasks.toml` in FIFO order (oldest first).
+/// Runs every currently `Queued` task whose dependencies are satisfied in FIFO order.
+/// Stops cleanly if cancelled or when no remaining queued task is runnable.
 pub fn run_all_queued_tasks(store: &Store) -> Result<Vec<AgentTask>> {
-    let mut queued_ids: Vec<String> = load_agent_tasks(store)?
-        .into_iter()
-        .filter(|t| t.status == TaskStatus::Queued)
-        .map(|t| t.id)
-        .collect();
-    queued_ids.reverse();
+    clear_cancel_runs();
     let mut results = Vec::new();
-    for id in queued_ids {
-        results.push(run_agent_task(store, &id)?);
+    loop {
+        if is_cancel_requested() {
+            break;
+        }
+        let all = load_agent_tasks(store)?;
+        let mut ready_ids: Vec<String> = all
+            .iter()
+            .filter(|t| t.status == TaskStatus::Queued && task_dependencies_ready(t, &all))
+            .map(|t| t.id.clone())
+            .collect();
+        if ready_ids.is_empty() {
+            break;
+        }
+        ready_ids.reverse();
+        let next_id = ready_ids.remove(0);
+        results.push(run_agent_task(store, &next_id)?);
     }
     Ok(results)
 }
@@ -448,11 +519,15 @@ pub fn run_continuous_goal_loop(
         stop_phrase.trim()
     };
     let stop_lower = stop.to_ascii_lowercase();
+    clear_cancel_runs();
     let mut prev_output = String::new();
     let mut prev_trimmed = String::new();
     let mut history = Vec::new();
 
     for i in 1..=iters {
+        if is_cancel_requested() {
+            break;
+        }
         let prompt = if i == 1 {
             format!(
                 "Goal:\n{goal}\n\nWork iteratively. When the goal is fully satisfied, include the exact word `{stop}` in your response."

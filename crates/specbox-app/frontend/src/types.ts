@@ -502,6 +502,8 @@ export interface ManagedAgent {
   system_prompt: string;
   max_turns: number;
   enabled: boolean;
+  allowed_mcps?: string[];
+  max_budget_tokens?: number | null;
 }
 
 export type TaskStatus = "queued" | "running" | "completed" | "failed";
@@ -517,6 +519,41 @@ export interface AgentTask {
   duration_ms: number;
   attempts?: number;
   stop_reason?: string | null;
+  depends_on?: string[];
   created_at: string;
   completed_at?: string | null;
+}
+
+export interface LedgerRow {
+  key: string;
+  provider: string;
+  model: string;
+  tasks: number;
+  est_input_tokens: number;
+  est_output_tokens: number;
+  est_cost_usd: number;
+}
+
+export interface LedgerSummary {
+  total_tasks: number;
+  total_tool_calls: number;
+  total_input_tokens: number;
+  total_output_tokens: number;
+  total_est_cost_usd: number;
+  by_agent: LedgerRow[];
+}
+
+export interface SkillIntegrityStatus {
+  name: string;
+  status: string;
+  expected_sha256?: string | null;
+  actual_sha256?: string | null;
+}
+
+export interface SkillIntegrityReport {
+  ok_count: number;
+  modified_count: number;
+  unpinned_count: number;
+  missing_count: number;
+  items: SkillIntegrityStatus[];
 }

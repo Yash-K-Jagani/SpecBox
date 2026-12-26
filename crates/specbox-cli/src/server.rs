@@ -14,24 +14,24 @@ use std::sync::Arc;
 use specbox_core::{
     analyze_context_budget, auto_fix_plaintext_secrets, auto_switch_profile, backup_init, backup_pull, backup_push,
     backup_status, build_resource_graph, call_mcp_tool, check_drift, clear_completed_tasks,
-    compare_profiles, compute_telemetry,
+    compare_profiles, compute_cost_ledger, compute_telemetry,
     create_agent_task, detect_environments, detect_environments_fresh, detect_workspace_sdks, discover_local_models, doctor, export_bundle,
     export_encrypted_vault, export_starter_pack, export_tasks_markdown, export_team_manifest, import_bundle, import_encrypted_vault,
     import_from_targets, import_starter_pack, import_team_manifest, inspect_agents, install_skill_from_git,
     install_skill_from_npx, lint_rules_and_skills, list_secret_keys, list_snapshots, load_agent_tasks, load_audit_log, load_environments,
     load_evals, load_guardrails, load_hooks, load_managed_agents, load_prompts, load_schedules, load_sdks, load_tools_cache,
-    load_workflows, preview_sync_diffs, probe_mcp, pull_ollama_model, remove_agent_task, remove_eval, remove_hook,
-    remove_managed_agent, remove_prompt, remove_sandbox, remove_schedule, remove_sdk, remove_secret, remove_workflow, requeue_task, reset_stuck_running_tasks, retry_failed_tasks, rollback_snapshot,
+    load_workflows, pin_all_skills, preview_sync_diffs, probe_mcp, pull_ollama_model, remove_agent_task, remove_eval, remove_hook,
+    remove_managed_agent, remove_prompt, remove_sandbox, remove_schedule, remove_sdk, remove_secret, remove_workflow, request_cancel_runs, requeue_task, reset_stuck_running_tasks, retry_failed_tasks, rollback_snapshot,
     run_agent_arena, run_agent_pipeline, run_agent_prompt, run_agent_task, run_all_queued_tasks,
     run_ci_gate, run_continuous_goal_loop, run_eval_suite, run_sandbox_action,
     run_schedule_now, run_workflow_by_id, save_eval, save_guardrails, save_hook, save_managed_agent, save_prompt, save_schedule,
     save_tools_cache_entry, save_workflow, scan_project, search_remote_registry, security_audit,
-    set_secret, sync_all, upsert_sandbox, upsert_sdk, AgentRunRequest, AgentRunResult, AgentTask, ArenaResult,
+    set_secret, sync_all, upsert_sandbox, upsert_sdk, verify_skill_integrity, AgentRunRequest, AgentRunResult, AgentTask, ArenaResult,
     AuditEntry, CiGateReport, ContextBudgetReport, CustomTarget, DriftItem, EnvKind, EvalCase,
-    EvalResult, GuardrailsConfig, HookRule, LintReport, LocalInferenceReport, ManagedAgent, McpConfigFormat,
+    EvalResult, GuardrailsConfig, HookRule, LedgerSummary, LintReport, LocalInferenceReport, ManagedAgent, McpConfigFormat,
     McpServer, MemoryScope, PortableBundle, Profile, ProfileComparison, ProjectScanReport, PromptTemplate,
     RemoteRegistryItem, ResourceGraph, SandboxActionResult, SandboxEnv, ScheduleRunResult, ScheduledJob, SdkEntry,
-    SdkLanguage, SecurityFinding, SkillSyncMode, StarterPack, Store, TargetId, TelemetrySummary, ToolCallResult, ToolWorkflow,
+    SdkLanguage, SecurityFinding, SkillIntegrityReport, SkillSyncMode, StarterPack, Store, TargetId, TelemetrySummary, ToolCallResult, ToolWorkflow,
     WorkflowRunResult,
 };
 
@@ -202,6 +202,11 @@ pub async fn run_server(root: Option<PathBuf>, port: u16) -> anyhow::Result<()> 
         .route("/api/retry_failed_tasks", post(api_retry_failed_tasks))
         .route("/api/reset_stuck_running_tasks", post(api_reset_stuck_running_tasks))
         .route("/api/export_tasks_markdown", post(api_export_tasks_markdown))
+        .route("/api/request_cancel_runs", post(api_request_cancel_runs))
+        .route("/api/compute_cost_ledger", post(api_compute_cost_ledger))
+        .route("/api/pin_all_skills", post(api_pin_all_skills))
+        .route("/api/verify_skill_integrity", post(api_verify_skill_integrity))
+        .route("/api/trigger", post(api_trigger))
         .route("/", get(serve_index))
         .route("/{*path}", get(serve_static))
         .with_state(state);
@@ -1175,4 +1180,39 @@ async fn api_reset_stuck_running_tasks(State(s): State<Arc<AppState>>) -> Result
 
 async fn api_export_tasks_markdown(State(s): State<Arc<AppState>>) -> Result<Json<String>, (StatusCode, String)> {
     Ok(Json(export_tasks_markdown(&s.open_store()?).map_err(err500)?))
+}
+
+async fn api_request_cancel_runs() -> Result<Json<()>, (StatusCode, String)> {
+    request_cancel_runs();
+    Ok(Json(()))
+}
+
+async fn api_compute_cost_ledger(State(s): State<Arc<AppState>>) -> Result<Json<LedgerSummary>, (StatusCode, String)> {
+    Ok(Json(compute_cost_ledger(&s.open_store()?).map_err(err500)?))
+}
+
+async fn api_pin_all_skills(State(s): State<Arc<AppState>>) -> Result<Json<usize>, (StatusCode, String)> {
+    Ok(Json(pin_all_skills(&s.open_store()?).map_err(err500)?))
+}
+
+async fn api_verify_skill_integrity(State(s): State<Arc<AppState>>) -> Result<Json<SkillIntegrityReport>, (StatusCode, String)> {
+    Ok(Json(verify_skill_integrity(&s.open_store()?).map_err(err500)?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TriggerReq {
+    title: String,
+    prompt: String,
+    agent_id: Option<String>,
+    #[serde(default)]
+    run_now: bool,
+}
+async fn api_trigger(State(s): State<Arc<AppState>>, Json(r): Json<TriggerReq>) -> Result<Json<AgentTask>, (StatusCode, String)> {
+    let store = s.open_store()?;
+    let task = create_agent_task(&store, r.title, r.prompt, r.agent_id).map_err(err500)?;
+    if r.run_now {
+        return Ok(Json(run_agent_task(&store, &task.id).map_err(err500)?));
+    }
+    Ok(Json(task))
 }
