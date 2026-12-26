@@ -64,10 +64,15 @@ fn save_lock(store: &Store, lock: &SkillLockFile) -> Result<()> {
     Ok(())
 }
 
-/// Computes a deterministic SHA-256 digest over all files inside `dir`.
+/// Computes a deterministic SHA-256 digest over all files inside `dir`,
+/// skipping `.git`, `node_modules`, and `target` directories.
 pub fn hash_skill_dir(dir: &Path) -> Result<String> {
     let mut files: Vec<(String, PathBuf)> = WalkDir::new(dir)
         .into_iter()
+        .filter_entry(|e| {
+            let name = e.file_name().to_string_lossy();
+            !matches!(name.as_ref(), ".git" | "node_modules" | "target")
+        })
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_file())
         .filter_map(|e| {
