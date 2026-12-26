@@ -3,13 +3,15 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
+
+const TELEMETRY_TTL: Duration = Duration::from_millis(500);
 
 use crate::error::Result;
 use crate::guardrails::load_audit_log;
 use crate::store::Store;
 
-type TelemetryCacheMap = HashMap<PathBuf, (Option<SystemTime>, u64, TelemetrySummary)>;
+type TelemetryCacheMap = HashMap<PathBuf, (Instant, Option<SystemTime>, u64, TelemetrySummary)>;
 
 fn telemetry_cache() -> &'static Mutex<TelemetryCacheMap> {
     static CACHE: OnceLock<Mutex<TelemetryCacheMap>> = OnceLock::new();
@@ -49,13 +51,21 @@ fn percentile_95(sorted: &[u64]) -> u64 {
 /// Aggregates `audit.jsonl` into per-MCP reliability and p50/p95 latency telemetry (mtime-cached).
 pub fn compute_telemetry(store: &Store) -> Result<TelemetrySummary> {
     let audit_path = store.root().join("audit.jsonl");
+    if let Ok(guard) = telemetry_cache().lock() {
+        if let Some((at, _, _, val)) = guard.get(&audit_path) {
+            if at.elapsed() < TELEMETRY_TTL {
+                return Ok(val.clone());
+            }
+        }
+    }
     let (mtime, len) = match fs::metadata(&audit_path) {
         Ok(m) => (m.modified().ok(), m.len()),
         Err(_) => (None, 0),
     };
-    if let Ok(guard) = telemetry_cache().lock() {
-        if let Some((cm, cl, val)) = guard.get(&audit_path) {
+    if let Ok(mut guard) = telemetry_cache().lock() {
+        if let Some((at, cm, cl, val)) = guard.get_mut(&audit_path) {
             if *cm == mtime && *cl == len {
+                *at = Instant::now();
                 return Ok(val.clone());
             }
         }
@@ -125,7 +135,7 @@ pub fn compute_telemetry(store: &Store) -> Result<TelemetrySummary> {
         by_mcp,
     };
     if let Ok(mut guard) = telemetry_cache().lock() {
-        guard.insert(audit_path, (mtime, len, summary.clone()));
+        guard.insert(audit_path, (Instant::now(), mtime, len, summary.clone()));
     }
     Ok(summary)
 }

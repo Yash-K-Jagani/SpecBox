@@ -3,9 +3,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
-type CacheEntry<T> = (Option<SystemTime>, u64, T);
+const CACHE_TTL: Duration = Duration::from_millis(500);
+
+type CacheEntry<T> = (Instant, Option<SystemTime>, u64, T);
 
 fn file_stamp(path: &Path) -> (Option<SystemTime>, u64) {
     match fs::metadata(path) {
@@ -27,6 +29,27 @@ fn mcps_cache() -> &'static Mutex<HashMap<PathBuf, CacheEntry<McpRegistry>>> {
 fn memory_cache() -> &'static Mutex<HashMap<PathBuf, CacheEntry<MemoryStore>>> {
     static CACHE: OnceLock<Mutex<HashMap<PathBuf, CacheEntry<MemoryStore>>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn bundle_cache() -> &'static Mutex<HashMap<PathBuf, (Instant, ResolvedBundle)>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (Instant, ResolvedBundle)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+type RulesCacheMap = HashMap<PathBuf, (Instant, Vec<RuleEntry>)>;
+
+fn rules_cache() -> &'static Mutex<RulesCacheMap> {
+    static CACHE: OnceLock<Mutex<RulesCacheMap>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn invalidate_derived(root: &Path) {
+    if let Ok(mut g) = bundle_cache().lock() {
+        g.remove(root);
+    }
+    if let Ok(mut g) = rules_cache().lock() {
+        g.remove(root);
+    }
 }
 
 use crate::error::{Result, SpecBoxError};
@@ -140,10 +163,18 @@ impl Store {
 
     pub fn load_config(&self) -> Result<GlobalConfig> {
         let path = self.config_path();
-        let (mtime, len) = file_stamp(&path);
         if let Ok(guard) = config_cache().lock() {
-            if let Some((cm, cl, val)) = guard.get(&path) {
+            if let Some((at, _, _, val)) = guard.get(&path) {
+                if at.elapsed() < CACHE_TTL {
+                    return Ok(val.clone());
+                }
+            }
+        }
+        let (mtime, len) = file_stamp(&path);
+        if let Ok(mut guard) = config_cache().lock() {
+            if let Some((at, cm, cl, val)) = guard.get_mut(&path) {
                 if *cm == mtime && *cl == len {
+                    *at = Instant::now();
                     return Ok(val.clone());
                 }
             }
@@ -151,7 +182,7 @@ impl Store {
         let raw = fs::read_to_string(&path)?;
         let cfg: GlobalConfig = toml::from_str(&raw)?;
         if let Ok(mut guard) = config_cache().lock() {
-            guard.insert(path, (mtime, len, cfg.clone()));
+            guard.insert(path, (Instant::now(), mtime, len, cfg.clone()));
         }
         Ok(cfg)
     }
@@ -162,8 +193,9 @@ impl Store {
         fs::write(&path, raw)?;
         let (mtime, len) = file_stamp(&path);
         if let Ok(mut guard) = config_cache().lock() {
-            guard.insert(path, (mtime, len, cfg.clone()));
+            guard.insert(path, (Instant::now(), mtime, len, cfg.clone()));
         }
+        invalidate_derived(&self.root);
         Ok(())
     }
 
@@ -293,13 +325,21 @@ impl Store {
 
     pub fn load_mcps(&self) -> Result<McpRegistry> {
         let path = self.mcps_path();
+        if let Ok(guard) = mcps_cache().lock() {
+            if let Some((at, _, _, val)) = guard.get(&path) {
+                if at.elapsed() < CACHE_TTL {
+                    return Ok(val.clone());
+                }
+            }
+        }
         if !path.exists() {
             return Ok(McpRegistry::default());
         }
         let (mtime, len) = file_stamp(&path);
-        if let Ok(guard) = mcps_cache().lock() {
-            if let Some((cm, cl, val)) = guard.get(&path) {
+        if let Ok(mut guard) = mcps_cache().lock() {
+            if let Some((at, cm, cl, val)) = guard.get_mut(&path) {
                 if *cm == mtime && *cl == len {
+                    *at = Instant::now();
                     return Ok(val.clone());
                 }
             }
@@ -307,7 +347,7 @@ impl Store {
         let raw = fs::read_to_string(&path)?;
         let reg: McpRegistry = toml::from_str(&raw)?;
         if let Ok(mut guard) = mcps_cache().lock() {
-            guard.insert(path, (mtime, len, reg.clone()));
+            guard.insert(path, (Instant::now(), mtime, len, reg.clone()));
         }
         Ok(reg)
     }
@@ -318,8 +358,9 @@ impl Store {
         fs::write(&path, raw)?;
         let (mtime, len) = file_stamp(&path);
         if let Ok(mut guard) = mcps_cache().lock() {
-            guard.insert(path, (mtime, len, registry.clone()));
+            guard.insert(path, (Instant::now(), mtime, len, registry.clone()));
         }
+        invalidate_derived(&self.root);
         Ok(())
     }
 
@@ -404,6 +445,7 @@ impl Store {
             return Err(SpecBoxError::AlreadyExists(format!("skill '{name}'")));
         }
         copy_dir_recursive(source_dir, &dest)?;
+        invalidate_derived(&self.root);
         Ok(dest)
     }
 
@@ -441,6 +483,7 @@ impl Store {
         let desc = description.unwrap_or("Describe when and how this skill should be used.");
         let content = format!("---\nname: {name}\ndescription: {desc}\n---\n\n# {name}\n\nInstructions go here.\n");
         fs::write(dest.join("SKILL.md"), content)?;
+        invalidate_derived(&self.root);
         Ok(dest)
     }
 
@@ -457,6 +500,7 @@ impl Store {
         } else {
             fs::write(marker, "")?;
         }
+        invalidate_derived(&self.root);
         Ok(())
     }
 
@@ -466,6 +510,7 @@ impl Store {
             return Err(SpecBoxError::NotFound(format!("skill '{name}'")));
         }
         fs::remove_dir_all(dir)?;
+        invalidate_derived(&self.root);
         Ok(())
     }
 
@@ -483,12 +528,20 @@ impl Store {
             return Err(SpecBoxError::NotFound(format!("skill '{name}'")));
         }
         fs::write(dir.join("SKILL.md"), content)?;
+        invalidate_derived(&self.root);
         Ok(())
     }
 
     // --- Rules ---
 
     pub fn list_rules(&self) -> Result<Vec<RuleEntry>> {
+        if let Ok(guard) = rules_cache().lock() {
+            if let Some((at, val)) = guard.get(&self.root) {
+                if at.elapsed() < CACHE_TTL {
+                    return Ok(val.clone());
+                }
+            }
+        }
         let dir = self.rules_dir();
         if !dir.exists() {
             return Ok(Vec::new());
@@ -516,6 +569,9 @@ impl Store {
             });
         }
         rules.sort_by(|a, b| a.name.cmp(&b.name));
+        if let Ok(mut guard) = rules_cache().lock() {
+            guard.insert(self.root.clone(), (Instant::now(), rules.clone()));
+        }
         Ok(rules)
     }
 
@@ -527,6 +583,7 @@ impl Store {
         }
         let path = self.rules_dir().join(format!("{name}.md"));
         fs::write(&path, content)?;
+        invalidate_derived(&self.root);
         Ok(path)
     }
 
@@ -544,6 +601,7 @@ impl Store {
         } else if !disabled.exists() {
             return Err(SpecBoxError::NotFound(format!("rule '{name}'")));
         }
+        invalidate_derived(&self.root);
         Ok(())
     }
 
@@ -552,9 +610,11 @@ impl Store {
         let disabled = self.rules_dir().join(format!("{name}.disabled.md"));
         if active.exists() {
             fs::remove_file(active)?;
+            invalidate_derived(&self.root);
             Ok(())
         } else if disabled.exists() {
             fs::remove_file(disabled)?;
+            invalidate_derived(&self.root);
             Ok(())
         } else {
             Err(SpecBoxError::NotFound(format!("rule '{name}'")))
@@ -565,13 +625,21 @@ impl Store {
 
     pub fn load_memories(&self) -> Result<MemoryStore> {
         let path = self.memory_path();
+        if let Ok(guard) = memory_cache().lock() {
+            if let Some((at, _, _, val)) = guard.get(&path) {
+                if at.elapsed() < CACHE_TTL {
+                    return Ok(val.clone());
+                }
+            }
+        }
         if !path.exists() {
             return Ok(MemoryStore::default());
         }
         let (mtime, len) = file_stamp(&path);
-        if let Ok(guard) = memory_cache().lock() {
-            if let Some((cm, cl, val)) = guard.get(&path) {
+        if let Ok(mut guard) = memory_cache().lock() {
+            if let Some((at, cm, cl, val)) = guard.get_mut(&path) {
                 if *cm == mtime && *cl == len {
+                    *at = Instant::now();
                     return Ok(val.clone());
                 }
             }
@@ -579,7 +647,7 @@ impl Store {
         let raw = fs::read_to_string(&path)?;
         let mem: MemoryStore = toml::from_str(&raw)?;
         if let Ok(mut guard) = memory_cache().lock() {
-            guard.insert(path, (mtime, len, mem.clone()));
+            guard.insert(path, (Instant::now(), mtime, len, mem.clone()));
         }
         Ok(mem)
     }
@@ -590,8 +658,9 @@ impl Store {
         fs::write(&path, raw)?;
         let (mtime, len) = file_stamp(&path);
         if let Ok(mut guard) = memory_cache().lock() {
-            guard.insert(path, (mtime, len, store.clone()));
+            guard.insert(path, (Instant::now(), mtime, len, store.clone()));
         }
+        invalidate_derived(&self.root);
         Ok(())
     }
 
@@ -663,6 +732,7 @@ impl Store {
     pub fn save_profile(&self, profile: &Profile) -> Result<()> {
         let raw = toml::to_string_pretty(profile)?;
         fs::write(self.profile_path(&profile.name), raw)?;
+        invalidate_derived(&self.root);
         Ok(())
     }
 
@@ -675,6 +745,15 @@ impl Store {
 
     /// Resolves the active profile (plus optional `.specbox.toml` in `project_dir`) into a bundle.
     pub fn resolve_bundle(&self, project_dir: Option<&Path>) -> Result<ResolvedBundle> {
+        if project_dir.is_none() {
+            if let Ok(guard) = bundle_cache().lock() {
+                if let Some((at, val)) = guard.get(&self.root) {
+                    if at.elapsed() < CACHE_TTL {
+                        return Ok(val.clone());
+                    }
+                }
+            }
+        }
         let cfg = self.load_config()?;
         let project_cfg = project_dir.and_then(|dir| {
             let p = dir.join(".specbox.toml");
@@ -765,13 +844,19 @@ impl Store {
             })
             .collect();
 
-        Ok(ResolvedBundle {
+        let bundle = ResolvedBundle {
             profile_name,
             mcps,
             skills,
             rules,
             memories,
-        })
+        };
+        if project_dir.is_none() {
+            if let Ok(mut guard) = bundle_cache().lock() {
+                guard.insert(self.root.clone(), (Instant::now(), bundle.clone()));
+            }
+        }
+        Ok(bundle)
     }
 }
 

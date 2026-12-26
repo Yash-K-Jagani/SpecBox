@@ -1,11 +1,20 @@
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
+use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+const TOOLS_CACHE_TTL: Duration = Duration::from_millis(500);
+type ToolsMemCache = HashMap<PathBuf, (Instant, BTreeMap<String, ProbeResult>)>;
+
+fn tools_mem_cache() -> &'static Mutex<ToolsMemCache> {
+    static CACHE: OnceLock<Mutex<ToolsMemCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 use crate::error::Result;
 use crate::models::McpServer;
@@ -31,18 +40,32 @@ pub struct ProbeResult {
 
 pub fn load_tools_cache(store: &Store) -> Result<BTreeMap<String, ProbeResult>> {
     let path = store.root().join("tools_cache.json");
+    if let Ok(guard) = tools_mem_cache().lock() {
+        if let Some((at, val)) = guard.get(&path) {
+            if at.elapsed() < TOOLS_CACHE_TTL {
+                return Ok(val.clone());
+            }
+        }
+    }
     if !path.exists() {
         return Ok(BTreeMap::new());
     }
-    let raw = fs::read_to_string(path)?;
-    Ok(serde_json::from_str(&raw).unwrap_or_default())
+    let raw = fs::read_to_string(&path)?;
+    let parsed: BTreeMap<String, ProbeResult> = serde_json::from_str(&raw).unwrap_or_default();
+    if let Ok(mut guard) = tools_mem_cache().lock() {
+        guard.insert(path, (Instant::now(), parsed.clone()));
+    }
+    Ok(parsed)
 }
 
 pub fn save_tools_cache_entry(store: &Store, result: &ProbeResult) -> Result<()> {
     let mut cache = load_tools_cache(store)?;
     cache.insert(result.name.clone(), result.clone());
     let path = store.root().join("tools_cache.json");
-    fs::write(path, serde_json::to_string_pretty(&cache)?)?;
+    fs::write(&path, serde_json::to_string_pretty(&cache)?)?;
+    if let Ok(mut guard) = tools_mem_cache().lock() {
+        guard.insert(path, (Instant::now(), cache));
+    }
     Ok(())
 }
 
