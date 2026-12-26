@@ -29,6 +29,35 @@ fn estimate_tokens(chars: usize) -> usize {
     chars.div_ceil(4)
 }
 
+/// Zero-allocation estimate of serialized JSON byte length.
+fn json_encoded_len(v: &serde_json::Value) -> usize {
+    match v {
+        serde_json::Value::Null => 4,
+        serde_json::Value::Bool(true) => 4,
+        serde_json::Value::Bool(false) => 5,
+        serde_json::Value::Number(n) => n.to_string().len(),
+        serde_json::Value::String(s) => s.len() + 2,
+        serde_json::Value::Array(arr) => {
+            if arr.is_empty() {
+                2
+            } else {
+                2 + arr.len() - 1 + arr.iter().map(json_encoded_len).sum::<usize>()
+            }
+        }
+        serde_json::Value::Object(map) => {
+            if map.is_empty() {
+                2
+            } else {
+                2 + map.len() - 1
+                    + map
+                        .iter()
+                        .map(|(k, val)| k.len() + 3 + json_encoded_len(val))
+                        .sum::<usize>()
+            }
+        }
+    }
+}
+
 /// Estimates how many context-window tokens the active profile's MCP tool schemas,
 /// skills, rules, and memories consume, and produces actionable trimming recommendations.
 pub fn analyze_context_budget(
@@ -46,19 +75,23 @@ pub fn analyze_context_budget(
     let mut memory_tokens = 0usize;
     let mut recommendations = Vec::new();
 
+    let mut key_buf = String::with_capacity(64);
     for mcp_name in bundle.mcps.keys() {
         if let Some(probe) = cache.get(mcp_name) {
             let mut chars = 0usize;
             let mut active_count = 0usize;
             for t in &probe.tools {
-                let full = format!("{mcp_name}:{}", t.name);
-                if cfg.disabled_tools.contains(&full) {
+                key_buf.clear();
+                key_buf.push_str(mcp_name);
+                key_buf.push(':');
+                key_buf.push_str(&t.name);
+                if cfg.disabled_tools.contains(&key_buf) {
                     continue;
                 }
                 active_count += 1;
                 chars += t.name.len() + t.description.as_deref().map_or(0, str::len);
                 if let Some(schema) = &t.input_schema {
-                    chars += serde_json::to_string(schema).map_or(0, |s| s.len());
+                    chars += json_encoded_len(schema);
                 }
             }
             let tokens = estimate_tokens(chars);
@@ -79,10 +112,15 @@ pub fn analyze_context_budget(
     }
 
     for skill in &bundle.skills {
-        let chars = store
-            .read_skill_content(&skill.name)
-            .map(|s| s.len())
-            .unwrap_or(0);
+        let skill_md = skill.path.join("SKILL.md");
+        let chars = std::fs::metadata(&skill_md)
+            .map(|m| m.len() as usize)
+            .unwrap_or_else(|_| {
+                store
+                    .read_skill_content(&skill.name)
+                    .map(|s| s.len())
+                    .unwrap_or(0)
+            });
         let tokens = estimate_tokens(chars);
         skills_tokens += tokens;
         items.push(BudgetItem {

@@ -1,5 +1,5 @@
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet};
 
 use crate::error::Result;
 use crate::store::Store;
@@ -29,7 +29,7 @@ fn est_tokens(chars: usize) -> usize {
 /// and bloat, and produces a compacted preview showing token savings.
 pub fn lint_rules_and_skills(store: &Store) -> Result<LintReport> {
     let mut issues = Vec::new();
-    let mut seen_lines: BTreeMap<String, String> = BTreeMap::new();
+    let mut seen_lines: HashMap<String, String> = HashMap::new();
     let mut compact_parts = Vec::new();
     let mut orig_chars = 0usize;
 
@@ -56,7 +56,7 @@ pub fn lint_rules_and_skills(store: &Store) -> Result<LintReport> {
             });
         }
 
-        let mut deduped = BTreeSet::new();
+        let mut deduped = HashSet::new();
         let mut rule_compact = Vec::new();
         for line in rule.content.lines() {
             let trimmed = line.trim();
